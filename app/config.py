@@ -44,7 +44,10 @@ class Settings(BaseSettings):
     # Reranker
     reranker_model: str = Field(default="BAAI/bge-reranker-v2-m3", alias="RERANKER_MODEL")
     reranker_top_k: int = Field(default=30, ge=1, alias="RERANKER_TOP_K")
-    reranker_output_k: int = Field(default=5, ge=1, alias="RERANKER_OUTPUT_K")
+    # 10 (not 5): the frozen eval showed gold evidence reaching fusion but
+    # dropped by the reranker at 5 (reranked recall 0.947 -> 1.0 at 10, QA
+    # outcomes unchanged, bounded latency cost) — see eval/README.md.
+    reranker_output_k: int = Field(default=10, ge=1, alias="RERANKER_OUTPUT_K")
 
     # LLM
     llm_provider: str = Field(default="ollama", alias="LLM_PROVIDER")

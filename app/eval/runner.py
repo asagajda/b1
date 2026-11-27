@@ -311,7 +311,8 @@ def _check_citation(
 
 
 def _check_gold_coverage(case, citations) -> tuple[list[dict], dict]:
-    """Every labeled gold span must occur in a returned citation on its page.
+    """Every labeled gold span must occur in a returned citation on an
+    accepted page (the span's own page or an explicitly labeled alternative).
 
     Returns (failures, coverage) where coverage is {covered, total} for the
     report's citation-coverage metric — kept separate from retrieval recall.
@@ -322,13 +323,14 @@ def _check_gold_coverage(case, citations) -> tuple[list[dict], dict]:
     failures = []
     covered = 0
     for span in spans:
-        accepted = {_normalize(span.substring)} | {
-            _normalize(alt) for alt in span.alternatives
+        accepted = {(span.substring, span.page)} | {
+            (alt.substring, alt.page) for alt in span.alternatives
         }
         hit = any(
-            citation.get("page") == span.page
-            and any(needle in _normalize(citation.get("text", "")) for needle in accepted)
+            citation.get("page") == page
+            and _normalize(raw) in _normalize(citation.get("text", ""))
             for citation in citations
+            for raw, page in accepted
         )
         if hit:
             covered += 1

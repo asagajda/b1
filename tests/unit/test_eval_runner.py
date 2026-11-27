@@ -913,11 +913,29 @@ def test_qa_gold_span_alternative_is_accepted():
             {
                 "substring": "term of thirty days",
                 "page": 2,
-                "alternatives": ["30 calendar days"],
+                "alternatives": [{"substring": "30 calendar days", "page": 2}],
             }
         ]
     )
     api = FakeApi()
+    (result,) = _run_qa([case], api)
+
+    assert result["status"] == "passed"
+
+
+def test_qa_gold_span_cross_page_alternative_is_accepted():
+    # The same fact stated elsewhere in the document: a citation of the
+    # alternative location covers the span.
+    case = _qa_case(
+        gold_spans=[
+            {
+                "substring": "term of thirty days",
+                "page": 5,
+                "alternatives": [{"substring": "30 calendar days", "page": 2}],
+            }
+        ]
+    )
+    api = FakeApi()  # citation is on page 2 with the alternative wording
     (result,) = _run_qa([case], api)
 
     assert result["status"] == "passed"

@@ -74,6 +74,31 @@ review actually happens, record it in `eval/review.json`:
 The review inspects question wording, answerability, required facts, and
 acceptable evidence; `dataset_sha256` pins exactly what was reviewed.
 
+## Controlled experiment: RERANKER_OUTPUT_K (2026-11-27)
+
+One controlled comparison on the frozen 26-case dataset (same code, models,
+fixtures, and settings; only `RERANKER_OUTPUT_K` varied), motivated by the
+historical observation that gold evidence reached dense/sparse/fused
+retrieval but was dropped after reranking:
+
+| Metric | K=5 | K=10 |
+|---|---|---|
+| Retrieval reranked/context recall | 0.947 (25/26) | **1.0 (26/26)** |
+| QA passed / failed / errors | 18 / 3 / 5 | 18 / 3 / 5 (identical cases) |
+| QA answerability (tp/fn/fp/tn) | 13/1/0/7 | 13/1/0/7 |
+| QA citation coverage | 0.786 | 0.786 |
+| QA latency p50 / p95 (ms) | 2582 / 25901 | 3959 / 23725 |
+
+Decision: **keep K=10** — it fixes the observed reranker drop
+(`wb-exact-oil-2016` gold now reaches the final context) with unchanged QA
+outcomes and a bounded median-latency cost on the local model. The remaining
+QA failures are model-behavior findings, not retrieval misses: one paraphrase
+wrong-figure answer, one paraphrase refusal, and five 502s where the model's
+structured output violated the grounding contract (out-of-range evidence IDs
+or incomplete verification coverage after the bounded repair) — the grounding
+layer rejecting bad output as designed. No alternate chunker or vector
+configuration was implemented: the measured need did not justify one.
+
 ## Commands
 
 The eval stack is disposable and isolated from the dev stack (Redis DBs 2/3,

@@ -42,15 +42,16 @@ class GoldEvidence(BaseModel):
 class GoldSpan(BaseModel):
     """One labeled gold span for answer-citation coverage.
 
-    ``alternatives`` are explicitly labeled acceptable alternative substrings
-    on the same page: any one of them in a returned citation covers the span.
+    ``alternatives`` are explicitly labeled acceptable alternative locations
+    (substring + page — the same fact stated elsewhere in the document): any
+    one of them, or the primary, in a returned citation covers the span.
     """
 
     model_config = {"extra": "forbid"}
 
     substring: str = Field(min_length=1)
     page: int = Field(ge=1)
-    alternatives: list[str] = Field(default_factory=list)
+    alternatives: list[GoldEvidence] = Field(default_factory=list)
 
 
 class EvalCase(BaseModel):
