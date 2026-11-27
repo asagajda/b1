@@ -43,6 +43,26 @@ def _default_sparse_factory(model_name, cache_dir=None):
     return SparseTextEmbedding(model_name=model_name, cache_dir=cache_dir)
 
 
+def _sparse_cache_present(model_name: str) -> bool:
+    """Probe the FastEmbed cache for the model WITHOUT constructing it.
+
+    FastEmbed's constructor downloads on a cold cache, so an offline --check
+    must never call it: presence is decided by the on-disk snapshot layout
+    (``models--<org>--<name>/snapshots/<rev>/`` with content).
+    """
+    import os
+
+    cache_root = Path(
+        os.environ.get("FASTEMBED_CACHE_PATH", Path.home() / ".cache" / "fastembed")
+    )
+    snapshots = cache_root / f"models--{model_name.replace('/', '--')}" / "snapshots"
+    if not snapshots.is_dir():
+        return False
+    return any(
+        entry.is_dir() and any(entry.iterdir()) for entry in snapshots.iterdir()
+    )
+
+
 def _prepare_hf(
     model: str,
     revision: str,
@@ -83,7 +103,7 @@ def resolve_identities(
 
     for name, model, revision in (
         ("embedding", cfg.embedding_model, cfg.embedding_revision),
-        ("reranker", cfg.reranker_model, ""),
+        ("reranker", cfg.reranker_model, cfg.reranker_revision),
     ):
         try:
             report["assets"][name] = _prepare_hf(
@@ -97,13 +117,21 @@ def resolve_identities(
             report["assets"][name] = {"model": model, "present": False}
             report["missing"].append(name)
 
-    try:
-        sparse_factory(cfg.sparse_model)
-        report["assets"]["sparse"] = {"model": cfg.sparse_model, "present": True}
-    except Exception as exc:
-        logger.warning("asset sparse unavailable: %s", type(exc).__name__)
-        report["assets"]["sparse"] = {"model": cfg.sparse_model, "present": False}
-        report["missing"].append("sparse")
+    if check_only:
+        # Offline gate: probe the cache; never invoke the downloading
+        # constructor.
+        present = _sparse_cache_present(cfg.sparse_model)
+        report["assets"]["sparse"] = {"model": cfg.sparse_model, "present": present}
+        if not present:
+            report["missing"].append("sparse")
+    else:
+        try:
+            sparse_factory(cfg.sparse_model)
+            report["assets"]["sparse"] = {"model": cfg.sparse_model, "present": True}
+        except Exception as exc:
+            logger.warning("asset sparse unavailable: %s", type(exc).__name__)
+            report["assets"]["sparse"] = {"model": cfg.sparse_model, "present": False}
+            report["missing"].append("sparse")
 
     return report
 

@@ -10,6 +10,11 @@ from app.services.ingestion import PageSpan
 
 logger = logging.getLogger(__name__)
 
+# Chunking/section algorithm identity: bump when the produced chunks, offsets,
+# or section metadata change for identical input. Part of the index
+# fingerprint, so a bump requires reindexing.
+CHUNKER_ALGORITHM_VERSION = "offset-exact-v1"
+
 HEADER_RE = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
 
 SPLIT_SEPARATORS = ["\n## ", "\n### ", "\n#### ", "\n\n", "\n", ". ", " ", ""]

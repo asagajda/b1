@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     # Empty means unspecified/mutable tag; diagnostics must say so rather than
     # claim immutable pinning.
     embedding_revision: str = Field(default="", alias="EMBEDDING_REVISION")
+    # Immutable reranker revision; empty = mutable tag (not reproducible).
+    reranker_revision: str = Field(default="", alias="RERANKER_REVISION")
 
     # Sparse search (FastEmbed; Qdrant/bm25 is stateless — no vocab to fit)
     sparse_model: str = Field(default="Qdrant/bm25", alias="SPARSE_MODEL")

@@ -31,13 +31,17 @@ def compute_index_fingerprint(
     settings,
     embedding_dimension: int,
     tool_identities: Mapping[str, str],
+    algorithm_versions: Mapping[str, str],
 ) -> str:
     """SHA-256 over canonical JSON of index-relevant settings.
 
     ``tool_identities`` carries the resolved converter/OCR engine versions
-    (keys ``libreoffice``/``tesseract``); callers resolve them from the
-    environment so tests can pin deterministic identities. OCR languages are
-    order-normalized: "rus+eng" and "eng+rus" identify the same index.
+    (keys ``libreoffice``/``tesseract``); ``algorithm_versions`` carries the
+    chunking/sparse algorithm identities (keys ``chunker``/``sparse``) so an
+    algorithm change invalidates old vectors exactly like a model change.
+    Callers resolve both from the environment/modules so tests can pin
+    deterministic identities. OCR languages are order-normalized:
+    "rus+eng" and "eng+rus" identify the same index.
     """
     payload = {
         "schema": 1,
@@ -45,11 +49,13 @@ def compute_index_fingerprint(
         "parser": "pymupdf-page-text-v1",
         "chunk_size": settings.chunk_size,
         "chunk_overlap": settings.chunk_overlap,
+        "chunker_algorithm": algorithm_versions["chunker"],
         "embedding_model": settings.embedding_model,
         "embedding_revision": settings.embedding_revision,
         "embedding_dimension": embedding_dimension,
         "sparse_model": settings.sparse_model,
         "sparse_language": settings.sparse_language,
+        "sparse_algorithm": algorithm_versions["sparse"],
         "sparse_idf_modifier": settings.sparse_idf_modifier,
         "bm25_k1": settings.bm25_k1,
         "bm25_b": settings.bm25_b,
@@ -101,10 +107,16 @@ def resolve_title(*, form_title: str | None, original_filename: str | None) -> s
 def get_current_index_fingerprint() -> str:
     """Cached runtime accessor over the process settings singleton."""
     from app.config import settings
+    from app.services.chunker import CHUNKER_ALGORITHM_VERSION
     from app.services.ingestion import resolve_tool_identities
+    from app.services.sparse_encoder import SPARSE_ALGORITHM_VERSION
 
     return compute_index_fingerprint(
         settings=settings,
         embedding_dimension=settings.embedding_dim,
         tool_identities=resolve_tool_identities(),
+        algorithm_versions={
+            "chunker": CHUNKER_ALGORITHM_VERSION,
+            "sparse": SPARSE_ALGORITHM_VERSION,
+        },
     )

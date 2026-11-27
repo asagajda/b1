@@ -52,12 +52,16 @@ def _settings_ns(**overrides) -> SimpleNamespace:
 # "LibreOffice 25.2.3.2 520(Build:2)", "tesseract 5.5.0").
 TOOLS = {"libreoffice": "LibreOffice 25.2.3.2", "tesseract": "tesseract 5.5.0"}
 
+# Deterministic algorithm-identity fixture.
+ALGORITHMS = {"chunker": "offset-exact-v1", "sparse": "fastembed-bm25-v1"}
 
-def _fp(settings, dimension=768, tools=None):
+
+def _fp(settings, dimension=768, tools=None, algorithms=None):
     return compute_index_fingerprint(
         settings=settings,
         embedding_dimension=dimension,
         tool_identities=TOOLS if tools is None else tools,
+        algorithm_versions=ALGORITHMS if algorithms is None else algorithms,
     )
 
 
@@ -69,11 +73,13 @@ def test_fingerprint_deterministic_and_matches_canonical_json():
         "parser": "pymupdf-page-text-v1",
         "chunk_size": 1000,
         "chunk_overlap": 200,
+        "chunker_algorithm": "offset-exact-v1",
         "embedding_model": "intfloat/multilingual-e5-base",
         "embedding_revision": "",
         "embedding_dimension": 768,
         "sparse_model": "Qdrant/bm25",
         "sparse_language": "russian",
+        "sparse_algorithm": "fastembed-bm25-v1",
         "sparse_idf_modifier": True,
         "bm25_k1": 1.5,
         "bm25_b": 0.75,

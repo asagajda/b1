@@ -1,4 +1,5 @@
-FROM python:3.11-slim
+# Base image pinned by manifest-list digest (multi-arch; update policy in README).
+FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c
 
 WORKDIR /app
 
@@ -14,9 +15,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies (as root, into system site-packages)
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Install the reviewed complete runtime lock (as root, into system
+# site-packages). The lock carries the standard PyPI torch build with its
+# CUDA runtime wheels (nvidia-*); the stack runs DEVICE=cpu by default and
+# those wheels simply go unused (see README §GPU).
+COPY requirements-lock.txt .
+RUN pip install --no-cache-dir -r requirements-lock.txt
 
 # Copy application code
 COPY . .

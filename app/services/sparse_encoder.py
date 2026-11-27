@@ -20,6 +20,11 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+# Sparse algorithm identity: bump when the produced sparse vectors change for
+# identical input (tokenization, weighting, backend semantics). Part of the
+# index fingerprint, so a bump requires reindexing.
+SPARSE_ALGORITHM_VERSION = "fastembed-bm25-v1"
+
 
 class SparseEncoder(Protocol):
     """Interface for sparse encoders (BM25, MiniCOIL, SPLADE, ...)."""

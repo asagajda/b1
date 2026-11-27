@@ -290,6 +290,25 @@ KV-кэша контекста); «проверено» — только реа�
 эмбеддингов, BM25 или чанкинга меняет индексный отпечаток: ранее загруженные
 документы отвечают `409 INDEX_CONFIG_CHANGED` до повторной загрузки.
 
+## Обновление зависимостей
+
+Воспроизводимость зафиксирована на трёх уровнях:
+
+- **Python-зависимости**: образ собирается из полного `requirements-lock.txt`
+  (только runtime-пакеты; CI-джоба `runtime-lock` проверяет, что замороженный
+  lock соответствует `requirements.txt` в чистом окружении). Обновление:
+  изменить `requirements.txt`, пересоздать lock (`pip install -r
+  requirements.txt && pip freeze`), прогнать CI.
+- **Docker-образы**: базовый `python:3.11-slim` (Dockerfile) и сервисные
+  образы compose (`redis`, `qdrant`, `ollama`) запинены по manifest-list
+  digest (мультиархитектурному — один digest покрывает все платформы).
+  Обновление: `docker buildx imagetools inspect <image>:<tag>`, заменить
+  digest осознанно (прочитав changelog), прогнать стек и тесты.
+- **Модели**: `EMBEDDING_REVISION` / `RERANKER_REVISION` пинят immutable
+  снапшоты HF для runtime-конструкторов и `prepare_models` (пусто = mutable
+  тег, не воспроизводимо). LLM провизионируется compose через
+  `ollama pull "$LLM_MODEL"`.
+
 ## Тесты и оценка
 
 ```bash

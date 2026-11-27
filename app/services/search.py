@@ -185,9 +185,16 @@ class EmbeddingService:
             from app.config import settings
 
             logger.info(f"Loading embedding model: {settings.embedding_model}")
+            # The configured immutable revision reaches the runtime constructor
+            # (model_kwargs pass through to SentenceTransformer); an empty
+            # setting stays an explicitly unpinned tag (None), never a
+            # silently different snapshot than preparation resolved.
             self._model = HuggingFaceEmbeddings(
                 model_name=settings.embedding_model,
-                model_kwargs={"device": settings.device},
+                model_kwargs={
+                    "device": settings.device,
+                    "revision": settings.embedding_revision or None,
+                },
                 encode_kwargs={"normalize_embeddings": True},
             )
             logger.info("Embedding model loaded")

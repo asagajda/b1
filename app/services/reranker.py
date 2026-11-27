@@ -82,9 +82,12 @@ class Reranker:
         from sentence_transformers import CrossEncoder
 
         logger.info(f"Loading reranker model: {settings.reranker_model}")
+        # The configured immutable revision reaches the runtime constructor;
+        # an empty setting stays an explicitly unpinned tag (None).
         model = CrossEncoder(
             settings.reranker_model,
             device=settings.device,
+            revision=settings.reranker_revision or None,
         )
         logger.info("Reranker model loaded")
         return model

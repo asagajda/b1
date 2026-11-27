@@ -2,12 +2,26 @@
 
 Covers prepare_models.resolve_identities / main with injected download fakes
 (no network, no real caches): identity shape, revision extraction, check-mode
-local_files_only propagation, missing-asset exit codes.
+local_files_only propagation, missing-asset exit codes. Check mode probes the
+sparse cache on disk (never the downloading constructor), so tests point
+FASTEMBED_CACHE_PATH at a controlled fixture.
 """
+
+import pytest
 
 from app.prepare_models import main, resolve_identities
 
 SNAPSHOT_PATH = "/cache/hub/models--intfloat--multilingual-e5-base/snapshots/abc123def"
+
+
+@pytest.fixture(autouse=True)
+def _sparse_cache(tmp_path, monkeypatch):
+    """A controlled FastEmbed cache containing the configured sparse model."""
+    snapshot = tmp_path / "models--Qdrant--bm25" / "snapshots" / "abc123"
+    snapshot.mkdir(parents=True)
+    (snapshot / "model.onnx").write_bytes(b"weights")
+    monkeypatch.setenv("FASTEMBED_CACHE_PATH", str(tmp_path))
+    return tmp_path
 
 
 class FakeSnapshotDownload:
@@ -128,7 +142,12 @@ def test_main_prepare_prints_identity_json(capsys):
     assert report["check_only"] is False
 
 
-def test_sparse_failure_marks_asset_missing():
+def test_sparse_failure_marks_asset_missing(tmp_path, monkeypatch):
+    # Check mode decides sparsity by the on-disk cache, never by constructing
+    # the (downloading) model: an empty cache means missing.
+    empty = tmp_path / "empty-cache"
+    empty.mkdir()
+    monkeypatch.setenv("FASTEMBED_CACHE_PATH", str(empty))
     report = resolve_identities(
         _cfg(),
         check_only=True,
