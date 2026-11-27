@@ -18,9 +18,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install the reviewed complete runtime lock (as root, into system
 # site-packages). The lock carries the standard PyPI torch build with its
 # CUDA runtime wheels (nvidia-*); the stack runs DEVICE=cpu by default and
-# those wheels simply go unused (see README §GPU).
+# those wheels simply go unused (see README §GPU). Generous timeout/retries:
+# multi-hundred-MB wheels must survive a slow mirror, not fail the build.
 COPY requirements-lock.txt .
-RUN pip install --no-cache-dir -r requirements-lock.txt
+RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements-lock.txt
 
 # Copy application code
 COPY . .

@@ -125,7 +125,8 @@ docker run --rm --user root --network b1_default \
   -e REDIS_URL=redis://b1-redis-1:6379/2 -e QDRANT_URL=http://b1-qdrant-1:6333 \
   -e QDRANT_COLLECTION=eval_documents -e LLM_BASE_URL=http://b1-ollama-1:11434 \
   -e FASTEMBED_CACHE_PATH=/home/app/.cache/fastembed \
-  -e GIT_REVISION=$(git rev-parse HEAD) -e GIT_DIRTY=true \
+  -e GIT_REVISION=$(git rev-parse HEAD) -e GIT_TREE=$(git rev-parse 'HEAD^{tree}') \
+  -e GIT_DIRTY=true \
   -v "$PWD:/src" -v "$PWD/eval:/eval:ro" -v /tmp/b1-eval-output:/output \
   -v "$PWD/wb-rer-35-2016-ru.pdf:/fixtures/wb.pdf:ro" -v b1_eval_uploads:/app/uploads \
   -w /src b1-app python -m app.eval.cli retrieval --dataset /eval/dataset.jsonl
