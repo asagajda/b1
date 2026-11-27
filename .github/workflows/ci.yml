@@ -38,6 +38,45 @@ jobs:
           fi
       - run: cp .env.example .env
       - run: docker compose config --quiet
+      - name: Compose device contract (CPU base, GPU as a one-argument opt-in)
+        run: |
+          set -e
+          docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
+          python - <<'EOF'
+          import subprocess
+
+          import yaml
+
+          def merged(*files):
+              out = subprocess.run(
+                  ["docker", "compose",
+                   *[arg for f in files for arg in ("-f", f)],
+                   "config"],
+                  check=True, capture_output=True, text=True,
+              ).stdout
+              return yaml.safe_load(out)
+
+          def reservations(cfg):
+              result = {}
+              for name, svc in cfg["services"].items():
+                  deploy = svc.get("deploy") or {}
+                  resources = deploy.get("resources") or {}
+                  reserved = (resources.get("reservations") or {}).get("devices")
+                  if reserved:
+                      result[name] = reserved
+              return result
+
+          base = reservations(merged("docker-compose.yml"))
+          assert not base, f"base compose must not reserve devices: {base}"
+
+          gpu = reservations(merged("docker-compose.yml", "docker-compose.gpu.yml"))
+          assert list(gpu) == ["ollama"], f"exactly one reservation, on ollama only: {gpu}"
+          (device,) = gpu["ollama"]
+          assert device["driver"] == "nvidia", device
+          assert device["capabilities"] == ["gpu"] or device["capabilities"] == [["gpu"]], device
+          EOF
+          grep -q '^DEVICE=cpu' .env.example
+          grep -q -- '-f docker-compose.gpu.yml' README.md
 
   runtime-lock:
     # Runtime lock verification must run in a clean environment: installing

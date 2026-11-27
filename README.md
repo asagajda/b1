@@ -112,6 +112,7 @@ Backend-сервис для вопросов по документам: загр
 ## Быстрый старт (CPU)
 
 Требования: Docker с Compose; ~16 ГБ RAM для полного стека на CPU.
+NVIDIA Container Toolkit НЕ нужен: базовый compose не запрашивает GPU.
 
 ```bash
 cp .env.example .env
@@ -132,15 +133,21 @@ docker compose exec app python -m app.prepare_models --check  # офлайн-г�
 
 ## GPU
 
-Стек использует GPU только для Ollama (генерация). Эмбеддинги и реранкер —
-CPU (`DEVICE=cpu`); `DEVICE=cuda` для них потребует torch с CUDA в образе (в
-поставляемом образе — CPU-сборка torch).
+GPU используется только для Ollama (генерация) и включается одним
+аргументом — override-файлом `docker-compose.gpu.yml` (единственный
+reservation на GPU во всём стеке). Эмбеддинги и реранкер остаются на CPU
+(`DEVICE=cpu`).
 
 ```bash
-# nvidia-container-toolkit настроен; в docker-compose.yml у ollama уже
-# объявлен reservation на GPU — просто поднимите стек как в CPU-сценарии.
-docker compose up -d
+# Требуется настроенный nvidia-container-toolkit.
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 ```
+
+Про torch в образе: поставляемый образ содержит стандартную PyPI-сборку
+torch 2.5.1 с CUDA-рантаймом (пакеты `nvidia-*` в `requirements-lock.txt`) —
+это НЕ CPU-only wheel. CUDA-библиотеки просто не используются, пока
+`DEVICE=cpu`; `DEVICE=cuda` для эмбеддингов/реранкера технически возможен,
+но не является проверенным профилем.
 
 Проверено на GTX 1080 Ti (11 ГБ): `qwen2.5:7b` с `LLM_NUM_CTX=8192` работает
 на GPU; эмбеддинги/реранкер на CPU. Проверенный профиль — только этот;

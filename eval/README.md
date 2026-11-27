@@ -30,7 +30,10 @@ The eval stack is disposable and isolated from the dev stack (Redis DBs 2/3,
 Qdrant collection `eval_documents`, host port 8001). Dev containers, DBs 0/1,
 and the `documents` collection are never touched.
 
-Preparation (once per cache volume; from the repository root):
+Preparation (once per cache volume; from the repository root). The eval
+containers join the dev stack's network, so bring the dev stack up first —
+CPU-only with plain `docker compose up -d`, or with Ollama on GPU via
+`docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d`:
 
 ```bash
 docker compose build                       # one shared image

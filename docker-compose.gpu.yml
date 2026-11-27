@@ -1,0 +1,12 @@
+# GPU opt-in override: the ONLY GPU reservation in the stack, for Ollama
+# (generation) alone. Embeddings and the reranker stay on CPU (DEVICE=cpu).
+# Usage: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

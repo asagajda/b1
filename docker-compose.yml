@@ -38,13 +38,8 @@ services:
     environment:
       # Provision the model the app is configured for, not a hardcoded one.
       - LLM_MODEL=${LLM_MODEL:-qwen2.5:7b}
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+    # CPU by default: no GPU device reservation here. Opt in with
+    # `-f docker-compose.gpu.yml` (see README §GPU).
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
