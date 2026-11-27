@@ -3,9 +3,12 @@
 Catches: partial indexes becoming queryable, count-mismatch publication,
 lost work after a crash (mid-run, persist-before-publish, unsubmitted queue),
 duplicate broker delivery re-indexing, requeue loops without an attempt bound,
-and recovery damaging a neighboring document.
+recovery damaging a neighboring document, and startup that hides collection
+initialization exhaustion behind a "will retry" log instead of failing.
 """
 
+import asyncio
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -464,3 +467,66 @@ def test_legacy_and_incompatible_documents_are_rejected_not_queried(
         job_store.resolve_queryable_run(pending_id, current_fingerprint="f" * 64)
     with pytest.raises(DocumentNotFoundError):
         job_store.resolve_queryable_run("nope", current_fingerprint="f" * 64)
+
+
+# ---------------------------------------------------------------------------
+# Startup collection initialization: retrying, truthful on exhaustion
+# ---------------------------------------------------------------------------
+
+
+def _run_lifespan_startup():
+    from app import main
+
+    async def _startup():
+        async with main.lifespan(main.app):
+            pass
+
+    asyncio.run(_startup())
+
+
+def _stub_model_preload(monkeypatch, tmp_path):
+    """Keep the lifespan's model warm-up trivial; models are not under test."""
+    from app import main
+
+    monkeypatch.setattr(main.settings, "upload_dir", str(tmp_path / "uploads"))
+    for service in (main.embedding_service, main.sparse_encoder, main.reranker):
+        monkeypatch.setattr(type(service), "model", property(lambda self: object()))
+
+
+def test_startup_collection_init_exhaustion_fails_truthfully(
+    monkeypatch, caplog, tmp_path
+):
+    from app import main
+    from app.api.errors import ServiceUnavailableError
+
+    def exhausted():
+        raise ServiceUnavailableError()
+
+    monkeypatch.setattr(main.vector_store, "ensure_collection", exhausted)
+    _stub_model_preload(monkeypatch, tmp_path)
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ServiceUnavailableError):
+            _run_lifespan_startup()
+
+    assert "will retry" not in caplog.text, (
+        "startup must not promise a retry that never happens"
+    )
+
+
+def test_startup_collection_init_success_proceeds(monkeypatch, caplog, tmp_path):
+    from app import main
+
+    calls = {"n": 0}
+
+    def ok():
+        calls["n"] += 1
+
+    monkeypatch.setattr(main.vector_store, "ensure_collection", ok)
+    _stub_model_preload(monkeypatch, tmp_path)
+
+    with caplog.at_level(logging.INFO):
+        _run_lifespan_startup()
+
+    assert calls["n"] == 1
+    assert "Qdrant collection ready" in caplog.text

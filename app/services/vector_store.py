@@ -3,7 +3,7 @@
 import math
 import uuid
 import logging
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -28,6 +28,8 @@ from app.config import settings
 from app.services.reliability import Deadline, RetryPolicy, call_with_retry
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 _FUSIONS = {"rrf": Fusion.RRF, "dbsf": Fusion.DBSF}
 
@@ -106,6 +108,28 @@ class VectorStore:
         self.collection = collection or settings.qdrant_collection
 
     # ------------------------------------------------------------------
+    # Storage-call boundary
+    # ------------------------------------------------------------------
+
+    def _call(self, fn: Callable[[], T], *, deadline: Deadline | None = None) -> T:
+        """Route one Qdrant client call through the shared retry/deadline policy.
+
+        Every storage boundary (collection list/create/get, payload indexes,
+        upsert, count, delete, scroll, query) goes through here so transient
+        transport failures retry with the Qdrant stage budget while
+        deterministic client/validation errors propagate immediately. Callers
+        running several calls as ONE logical operation (collection init, a
+        multi-batch upsert, a paginated scroll) pass a single shared deadline
+        so the batches do not each get a fresh full budget.
+        """
+        policy = RetryPolicy.from_settings()
+        return call_with_retry(
+            fn,
+            policy=policy,
+            deadline=deadline if deadline is not None else _qdrant_stage_deadline(policy),
+        )
+
+    # ------------------------------------------------------------------
     # Collection management
     # ------------------------------------------------------------------
 
@@ -116,41 +140,54 @@ class VectorStore:
         branches. An existing collection whose dense/sparse configuration does
         not match the current settings is rejected with an actionable error —
         silently querying it would return vectors from another configuration.
+        All client calls share one logical-operation deadline.
         """
-        collections = [c.name for c in self.client.get_collections().collections]
+        deadline = _qdrant_stage_deadline(RetryPolicy.from_settings())
+        collections = [
+            c.name
+            for c in self._call(lambda: self.client.get_collections(), deadline=deadline).collections
+        ]
         if self.collection not in collections:
             logger.info(f"Creating collection '{self.collection}'")
-            self.client.create_collection(
-                collection_name=self.collection,
-                vectors_config={
-                    "dense": VectorParams(
-                        size=settings.embedding_dim,
-                        distance=Distance.COSINE,
-                    )
-                },
-                sparse_vectors_config={
-                    # Qdrant/bm25 (FastEmbed) emits TF-only weights and expects
-                    # Qdrant to apply IDF from collection statistics at query time.
-                    "sparse": SparseVectorParams(
-                        index=SparseIndexParams(on_disk=False),
-                        modifier=Modifier.IDF if settings.sparse_idf_modifier else None,
-                    )
-                },
+            self._call(
+                lambda: self.client.create_collection(
+                    collection_name=self.collection,
+                    vectors_config={
+                        "dense": VectorParams(
+                            size=settings.embedding_dim,
+                            distance=Distance.COSINE,
+                        )
+                    },
+                    sparse_vectors_config={
+                        # Qdrant/bm25 (FastEmbed) emits TF-only weights and expects
+                        # Qdrant to apply IDF from collection statistics at query time.
+                        "sparse": SparseVectorParams(
+                            index=SparseIndexParams(on_disk=False),
+                            modifier=Modifier.IDF if settings.sparse_idf_modifier else None,
+                        )
+                    },
+                ),
+                deadline=deadline,
             )
-        self._ensure_payload_indexes()
-        self._validate_collection()
+        self._ensure_payload_indexes(deadline=deadline)
+        self._validate_collection(deadline=deadline)
 
-    def _ensure_payload_indexes(self) -> None:
+    def _ensure_payload_indexes(self, *, deadline: Deadline | None = None) -> None:
         for field in _PAYLOAD_INDEXES:
-            self.client.create_payload_index(
-                collection_name=self.collection,
-                field_name=field,
-                field_schema=PayloadSchemaType.KEYWORD,
+            self._call(
+                lambda field=field: self.client.create_payload_index(
+                    collection_name=self.collection,
+                    field_name=field,
+                    field_schema=PayloadSchemaType.KEYWORD,
+                ),
+                deadline=deadline,
             )
 
-    def _validate_collection(self) -> None:
+    def _validate_collection(self, *, deadline: Deadline | None = None) -> None:
         """Fail fast when the existing collection cannot hold current vectors."""
-        info = self.client.get_collection(self.collection)
+        info = self._call(
+            lambda: self.client.get_collection(self.collection), deadline=deadline
+        )
 
         dense_cfg = (info.config.params.vectors or {}).get("dense")
         if dense_cfg is None or dense_cfg.size != settings.embedding_dim:
@@ -234,9 +271,18 @@ class VectorStore:
                 )
             )
 
+        # One logical operation: all batches share a single deadline so a
+        # multi-batch upsert cannot multiply the stage budget. Deterministic
+        # point IDs keep a retried batch idempotent.
+        deadline = _qdrant_stage_deadline(RetryPolicy.from_settings())
         for start in range(0, len(points), batch_size):
             batch = points[start : start + batch_size]
-            self.client.upsert(collection_name=self.collection, points=batch)
+            self._call(
+                lambda batch=batch: self.client.upsert(
+                    collection_name=self.collection, points=batch
+                ),
+                deadline=deadline,
+            )
 
         logger.info(
             f"Upserted {len(points)} points for doc_id={doc_id} run_id={run_id} "
@@ -245,15 +291,17 @@ class VectorStore:
 
     def count_run_points(self, *, doc_id: str, run_id: str) -> int:
         """Exact point count for one run — the publication precondition."""
-        result = self.client.count(
-            collection_name=self.collection,
-            count_filter=Filter(
-                must=[
-                    FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
-                    FieldCondition(key="run_id", match=MatchValue(value=run_id)),
-                ]
-            ),
-            exact=True,
+        result = self._call(
+            lambda: self.client.count(
+                collection_name=self.collection,
+                count_filter=Filter(
+                    must=[
+                        FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                        FieldCondition(key="run_id", match=MatchValue(value=run_id)),
+                    ]
+                ),
+                exact=True,
+            )
         )
         return result.count
 
@@ -261,14 +309,16 @@ class VectorStore:
         """Delete one run's points. The filter ALWAYS contains both doc_id and
         run_id so a failed attempt can never touch a sibling run or a
         neighboring document."""
-        self.client.delete(
-            collection_name=self.collection,
-            points_selector=Filter(
-                must=[
-                    FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
-                    FieldCondition(key="run_id", match=MatchValue(value=run_id)),
-                ]
-            ),
+        self._call(
+            lambda: self.client.delete(
+                collection_name=self.collection,
+                points_selector=Filter(
+                    must=[
+                        FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                        FieldCondition(key="run_id", match=MatchValue(value=run_id)),
+                    ]
+                ),
+            )
         )
         logger.info(f"Deleted points for doc_id={doc_id} run_id={run_id}")
 
@@ -310,8 +360,7 @@ class VectorStore:
 
         fusion = _resolve_fusion(settings.fusion_method)
 
-        policy = RetryPolicy.from_settings()
-        result = call_with_retry(
+        result = self._call(
             lambda: self.client.query_points(
                 collection_name=self.collection,
                 prefetch=[
@@ -331,9 +380,7 @@ class VectorStore:
                 limit=fused_limit,
                 with_payload=True,
                 query=FusionQuery(fusion=fusion),
-            ),
-            policy=policy,
-            deadline=_qdrant_stage_deadline(policy),
+            )
         )
 
         candidates = []
@@ -382,10 +429,8 @@ class VectorStore:
             ]
         )
 
-        policy = RetryPolicy.from_settings()
-
         def _branch(query, using: str) -> list:
-            res = call_with_retry(
+            res = self._call(
                 lambda: self.client.query_points(
                     collection_name=self.collection,
                     query=query,
@@ -394,9 +439,7 @@ class VectorStore:
                     query_filter=doc_filter,
                     with_payload=["chunk_index"],
                     with_vectors=False,
-                ),
-                policy=policy,
-                deadline=_qdrant_stage_deadline(policy),
+                )
             )
             return [
                 (p.id, p.score, (p.payload or {}).get("chunk_index"))
@@ -424,16 +467,22 @@ class VectorStore:
     # ------------------------------------------------------------------
 
     def get_document_ids(self) -> list[str]:
-        """Scroll through the collection and return unique doc_ids."""
+        """Scroll through the collection and return unique doc_ids.
+
+        One logical operation: all pages share a single deadline."""
         doc_ids = set()
         offset = None
+        deadline = _qdrant_stage_deadline(RetryPolicy.from_settings())
         while True:
-            result = self.client.scroll(
-                collection_name=self.collection,
-                limit=100,
-                offset=offset,
-                with_payload=["doc_id"],
-                with_vectors=False,
+            result = self._call(
+                lambda offset=offset: self.client.scroll(
+                    collection_name=self.collection,
+                    limit=100,
+                    offset=offset,
+                    with_payload=["doc_id"],
+                    with_vectors=False,
+                ),
+                deadline=deadline,
             )
             points, next_offset = result
             if not points:

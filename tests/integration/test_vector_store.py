@@ -2,12 +2,15 @@
 
 Catches: cross-attempt point overwrites, single-field cleanup deleting a
 neighboring document, searches leaking non-accepted runs, missing payload
-indexes, and silent collection-schema drift.
+indexes, silent collection-schema drift, and missing bounded-retry behavior
+on the storage boundaries (collection init, upsert, count, delete).
 """
 
 import uuid
 
+import httpx
 import pytest
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from qdrant_client.models import (
     Distance,
     Modifier,
@@ -18,7 +21,7 @@ from qdrant_client.models import (
     VectorParams,
 )
 
-from app.api.errors import IndexConfigChangedError
+from app.api.errors import IndexConfigChangedError, ServiceUnavailableError
 from app.config import settings
 
 pytestmark = pytest.mark.integration
@@ -154,3 +157,139 @@ def test_ensure_collection_rejects_incompatible_dense_config(integration_service
     finally:
         client.delete_collection(collection)
         client.close()
+
+
+# ---------------------------------------------------------------------------
+# Bounded retries on every storage boundary (real client methods, injected
+# failures use the REAL qdrant-client exception classes)
+# ---------------------------------------------------------------------------
+
+
+def _transient_transport_error() -> ResponseHandlingException:
+    return ResponseHandlingException(source=httpx.ConnectError("connection reset"))
+
+
+def _deterministic_client_error() -> UnexpectedResponse:
+    return UnexpectedResponse(
+        status_code=400,
+        reason_phrase="Bad Request",
+        content=b"body",
+        headers=httpx.Headers({}),
+    )
+
+
+class _FailOnce:
+    """Delegate to the real client method, failing the first call only."""
+
+    def __init__(self, fn, error: Exception):
+        self._fn = fn
+        self._error = error
+        self.calls = 0
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            raise self._error
+        return self._fn(*args, **kwargs)
+
+
+class _FailAlways:
+    """Delegate that always raises; counts invocations to prove no retry."""
+
+    def __init__(self, error: Exception):
+        self._error = error
+        self.calls = 0
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        raise self._error
+
+
+def _invoke_public_operation(store, operation: str) -> None:
+    if operation == "ensure_collection":
+        store.ensure_collection()
+    elif operation == "upsert":
+        _upsert_run(store, "doc-retry", "run-1", ["alpha text"], seed=0)
+    elif operation == "count":
+        assert store.count_run_points(doc_id="doc-retry", run_id="run-1") >= 0
+    elif operation == "delete":
+        store.delete_run(doc_id="doc-retry", run_id="run-1")
+    else:  # pragma: no cover - parameter list guard
+        raise AssertionError(f"unknown operation {operation}")
+
+
+_CLIENT_METHOD = {
+    "ensure_collection": "get_collections",
+    "upsert": "upsert",
+    "count": "count",
+    "delete": "delete",
+}
+
+
+@pytest.mark.parametrize("operation", sorted(_CLIENT_METHOD))
+def test_transient_transport_failure_is_retried(vector_store, monkeypatch, operation):
+    wrapper = _FailOnce(
+        getattr(vector_store.client, _CLIENT_METHOD[operation]),
+        _transient_transport_error(),
+    )
+    monkeypatch.setattr(vector_store.client, _CLIENT_METHOD[operation], wrapper)
+
+    _invoke_public_operation(vector_store, operation)
+
+    assert wrapper.calls == 2, "one transient failure must trigger exactly one retry"
+
+
+@pytest.mark.parametrize("operation", sorted(_CLIENT_METHOD))
+def test_deterministic_client_error_is_not_retried(vector_store, monkeypatch, operation):
+    failing = _FailAlways(_deterministic_client_error())
+    monkeypatch.setattr(vector_store.client, _CLIENT_METHOD[operation], failing)
+
+    with pytest.raises(UnexpectedResponse):
+        _invoke_public_operation(vector_store, operation)
+
+    assert failing.calls == 1, "a deterministic 400 must never be retried"
+
+
+def test_persistent_transient_failure_exhausts_to_503_and_publishes_nothing(
+    vector_store, monkeypatch
+):
+    failing = _FailAlways(_transient_transport_error())
+    monkeypatch.setattr(vector_store.client, "upsert", failing)
+
+    with pytest.raises(ServiceUnavailableError):
+        _upsert_run(vector_store, "doc-retry", "run-x", ["a", "b", "c"], seed=0)
+
+    assert failing.calls == settings.retry_max_attempts
+    # Nothing partial is visible: the only batches that "succeeded" never
+    # reached the server, and no publication path ran.
+    monkeypatch.undo()
+    assert vector_store.count_run_points(doc_id="doc-retry", run_id="run-x") == 0
+
+
+def test_multi_batch_upsert_shares_one_deadline(vector_store, monkeypatch):
+    from app.services import vector_store as vs_module
+
+    real_deadline = vs_module.Deadline
+    created = []
+
+    class CountingDeadline(real_deadline):
+        def __init__(self, *args, **kwargs):
+            created.append(1)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(vs_module, "Deadline", CountingDeadline)
+
+    chunks = [_chunk("doc-mb", i, f"text {i}") for i in range(3)]
+    vector_store.upsert_run_chunks(
+        doc_id="doc-mb",
+        run_id="run-1",
+        chunks=chunks,
+        dense_vectors=[_dense(i) for i in range(3)],
+        sparse_vectors=[_sparse(i) for i in range(3)],
+        source_sha256="a" * 64,
+        index_fingerprint="f" * 64,
+        batch_size=1,  # three batches, one logical operation
+    )
+
+    assert len(created) == 1, "a multi-batch upsert must share one operation deadline"
+    assert vector_store.count_run_points(doc_id="doc-mb", run_id="run-1") == 3

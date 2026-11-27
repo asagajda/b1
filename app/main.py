@@ -31,12 +31,12 @@ async def lifespan(app: FastAPI):
     # Ensure upload directory exists
     os.makedirs(settings.upload_dir, exist_ok=True)
 
-    # Ensure Qdrant collection exists
-    try:
-        vector_store.ensure_collection()
-        logger.info("Qdrant collection ready")
-    except Exception as e:
-        logger.warning(f"Qdrant not available at startup (will retry): {e}")
+    # Ensure the Qdrant collection exists and is compatible. Transient
+    # failures retry inside ensure_collection with a bounded budget; if that
+    # budget is exhausted the exception propagates and startup FAILS — the
+    # service must not come up unable to serve its core dependency.
+    vector_store.ensure_collection()
+    logger.info("Qdrant collection ready")
 
     # Pre-load embedding model (so first query is fast)
     try:
