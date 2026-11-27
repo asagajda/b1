@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
+import redis.exceptions
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
@@ -73,25 +74,46 @@ def _register_and_dispatch(
     else:
         reserve_key = f"auto:{request_fingerprint}"
 
-    def _reserve() -> Reservation:
-        return job_store.reserve(
+    def _initialize() -> Reservation:
+        # Atomic: reservation + document/run/task records in one Lua script —
+        # a failure can never leave IDs pointing at a missing document.
+        doc_id, task_id, run_id = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+        return job_store.initialize_upload(
             reserve_key=reserve_key,
             request_fingerprint=request_fingerprint,
-            doc_id=str(uuid.uuid4()),
-            task_id=str(uuid.uuid4()),
-            run_id=str(uuid.uuid4()),
+            doc_id=doc_id,
+            task_id=task_id,
+            run_id=run_id,
             title=title,
+            file_path=stored.path,
+            file_size=stored.size_bytes,
+            source_sha256=stored.sha256,
+            index_fingerprint=index_fingerprint,
+            normalized_pdf_path=normalized_pdf_path_for(
+                stored.path, upload_dir=settings.upload_dir, doc_id=doc_id
+            ),
+            canonical_text_path=str(
+                Path(settings.upload_dir) / f"{doc_id}.canonical.txt"
+            ),
         )
 
-    reservation = _reserve()
+    try:
+        reservation = _initialize()
 
-    if not reservation.won and idempotency_key is None:
-        # Header-less clients cannot rotate their key; a permanently failed
-        # record must not block re-uploading the same content forever.
-        existing = job_store.get_document(reservation.doc_id)
-        if existing is not None and existing.get("status") == "failed":
-            job_store.release_reservation(reserve_key)
-            reservation = _reserve()
+        if not reservation.won and idempotency_key is None:
+            # Header-less clients cannot rotate their key; a permanently failed
+            # record must not block re-uploading the same content forever.
+            existing = job_store.get_document(reservation.doc_id)
+            if existing is not None and existing.get("status") == "failed":
+                job_store.release_reservation(reserve_key)
+                reservation = _initialize()
+    except redis.exceptions.ResponseError:
+        # The script's pre-flight rejected the write set, so by construction
+        # nothing was registered: the just-saved upload is ours to drop.
+        # (Ambiguous transport failures keep the file — a completed script
+        # may already reference it.)
+        Path(stored.path).unlink(missing_ok=True)
+        raise
 
     if reservation.won and idempotency_key is not None:
         # Publish the content-hash reservation too, so a later key-less upload
@@ -120,30 +142,6 @@ def _register_and_dispatch(
         status = (doc or {}).get("status", "pending")
         logger.info(f"Idempotent replay: doc_id={reservation.doc_id}")
         return _record_for(reservation, status)
-
-    canonical_text_path = str(
-        Path(settings.upload_dir) / f"{reservation.doc_id}.canonical.txt"
-    )
-    job_store.create_document(
-        doc_id=reservation.doc_id,
-        title=reservation.title,
-        file_path=stored.path,
-        file_size=stored.size_bytes,
-        source_sha256=stored.sha256,
-        index_fingerprint=index_fingerprint,
-        task_id=reservation.task_id,
-        run_id=reservation.run_id,
-        normalized_pdf_path=normalized_pdf_path_for(
-            stored.path, upload_dir=settings.upload_dir, doc_id=reservation.doc_id
-        ),
-        canonical_text_path=canonical_text_path,
-    )
-    job_store.create_run(
-        run_id=reservation.run_id,
-        doc_id=reservation.doc_id,
-        attempt=1,
-        task_id=reservation.task_id,
-    )
 
     status = "pending"
     try:

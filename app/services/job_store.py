@@ -108,6 +108,107 @@ def parse_reservation(raw: str) -> dict | None:
     return {field: data[field] for field in _RESERVATION_FIELDS}
 
 
+def _reservation_from_existing(
+    raw: str, request_fingerprint: str, reserve_key: str
+) -> "Reservation":
+    """Replay/conflict decision for an already-held reservation."""
+    existing = parse_reservation(raw)
+    if existing is None:
+        logger.error(
+            "Unreadable idempotency reservation for key hash prefix %.12s", reserve_key
+        )
+        raise IdempotencyConflictError(
+            "Idempotency reservation is unreadable; retry with a new key"
+        )
+    if existing["request_fingerprint"] != request_fingerprint:
+        raise IdempotencyConflictError()
+    return Reservation(False, **existing)
+
+
+# Atomic upload initialization: reservation gate + document/run/task records
+# in ONE Lua script, so a crash or disconnect can never leave a reservation
+# pointing at a missing document (or vice versa). Pre-flight type checks run
+# BEFORE any write: a corrupted target key fails the whole script with zero
+# partial state (Redis does not roll back mid-script errors). This is an
+# atomicity boundary for one upload — not a distributed outbox or fencing.
+_INITIALIZE_UPLOAD_LUA = """
+local expected = {'string', 'hash', 'set', 'hash', 'set', 'string'}
+for i = 1, #KEYS do
+  local t = redis.call('TYPE', KEYS[i]).ok
+  if t ~= 'none' and t ~= expected[i] then
+    return redis.error_reply('WRONGTYPE initialization target: ' .. KEYS[i])
+  end
+end
+if redis.call('SET', KEYS[1], ARGV[1], 'NX') == false then
+  return {0, redis.call('GET', KEYS[1])}
+end
+local function hset_flat(key, json_blob)
+  local mapping = cjson.decode(json_blob)
+  local pairs_flat = {}
+  for k, v in pairs(mapping) do
+    pairs_flat[#pairs_flat + 1] = k
+    pairs_flat[#pairs_flat + 1] = v
+  end
+  redis.call('HSET', key, unpack(pairs_flat))
+end
+hset_flat(KEYS[2], ARGV[2])
+redis.call('SADD', KEYS[3], ARGV[4])
+hset_flat(KEYS[4], ARGV[3])
+redis.call('SADD', KEYS[5], ARGV[5])
+redis.call('SET', KEYS[6], ARGV[4])
+return {1, ARGV[1]}
+"""
+
+
+def _document_mapping(
+    *,
+    title: str,
+    file_path: str,
+    file_size: int,
+    source_sha256: str,
+    index_fingerprint: str,
+    task_id: str,
+    run_id: str,
+    normalized_pdf_path: str,
+    canonical_text_path: str,
+) -> dict:
+    now = _utcnow()
+    return {
+        "title": title,
+        "status": DOC_PENDING,
+        "created_at": now,
+        "updated_at": now,
+        "file_path": file_path,
+        "file_size": str(file_size),
+        "normalized_pdf_path": normalized_pdf_path,
+        "canonical_text_path": canonical_text_path,
+        "source_sha256": source_sha256,
+        "index_fingerprint": index_fingerprint,
+        "task_id": task_id,
+        "current_run_id": run_id,
+        "accepted_run_id": "",
+        "error_code": "",
+        "error_message": "",
+    }
+
+
+def _run_mapping(*, run_id: str, doc_id: str, attempt: int, task_id: str) -> dict:
+    now = _utcnow()
+    return {
+        "run_id": run_id,
+        "doc_id": doc_id,
+        "attempt": str(attempt),
+        "status": RUN_QUEUED,
+        "expected_chunk_count": "",
+        "task_id": task_id,
+        "submitted_at": "",
+        "created_at": now,
+        "updated_at": now,
+        "error_code": "",
+        "error_message": "",
+    }
+
+
 class JobStore:
     """Document/run/idempotency records in Redis (dependency-injectable)."""
 
@@ -137,27 +238,20 @@ class JobStore:
         normalized_pdf_path: str,
         canonical_text_path: str,
     ) -> None:
-        now = _utcnow()
         pipe = self.client.pipeline()
         pipe.hset(
             f"doc:{doc_id}:meta",
-            mapping={
-                "title": title,
-                "status": DOC_PENDING,
-                "created_at": now,
-                "updated_at": now,
-                "file_path": file_path,
-                "file_size": str(file_size),
-                "normalized_pdf_path": normalized_pdf_path,
-                "canonical_text_path": canonical_text_path,
-                "source_sha256": source_sha256,
-                "index_fingerprint": index_fingerprint,
-                "task_id": task_id,
-                "current_run_id": run_id,
-                "accepted_run_id": "",
-                "error_code": "",
-                "error_message": "",
-            },
+            mapping=_document_mapping(
+                title=title,
+                file_path=file_path,
+                file_size=file_size,
+                source_sha256=source_sha256,
+                index_fingerprint=index_fingerprint,
+                task_id=task_id,
+                run_id=run_id,
+                normalized_pdf_path=normalized_pdf_path,
+                canonical_text_path=canonical_text_path,
+            ),
         )
         pipe.sadd("documents:set", doc_id)
         pipe.execute()
@@ -192,23 +286,10 @@ class JobStore:
     # ------------------------------------------------------------------
 
     def create_run(self, *, run_id: str, doc_id: str, attempt: int, task_id: str) -> None:
-        now = _utcnow()
         pipe = self.client.pipeline()
         pipe.hset(
             f"run:{run_id}:meta",
-            mapping={
-                "run_id": run_id,
-                "doc_id": doc_id,
-                "attempt": str(attempt),
-                "status": RUN_QUEUED,
-                "expected_chunk_count": "",
-                "task_id": task_id,
-                "submitted_at": "",
-                "created_at": now,
-                "updated_at": now,
-                "error_code": "",
-                "error_message": "",
-            },
+            mapping=_run_mapping(run_id=run_id, doc_id=doc_id, attempt=attempt, task_id=task_id),
         )
         pipe.sadd(f"doc:{doc_id}:runs", run_id)
         pipe.set(f"task:{task_id}", doc_id)
@@ -302,15 +383,77 @@ class JobStore:
         if self.client.set(key, value, nx=True):
             return Reservation(True, request_fingerprint, doc_id, task_id, run_id, title)
 
-        existing = parse_reservation(cast(str, self.client.get(key) or ""))
-        if existing is None:
-            logger.error("Unreadable idempotency reservation for key hash prefix %.12s", reserve_key)
-            raise IdempotencyConflictError(
-                "Idempotency reservation is unreadable; retry with a new key"
-            )
-        if existing["request_fingerprint"] != request_fingerprint:
-            raise IdempotencyConflictError()
-        return Reservation(False, **existing)
+        return _reservation_from_existing(
+            cast(str, self.client.get(key) or ""), request_fingerprint, reserve_key
+        )
+
+    def initialize_upload(
+        self,
+        *,
+        reserve_key: str,
+        request_fingerprint: str,
+        doc_id: str,
+        task_id: str,
+        run_id: str,
+        title: str,
+        file_path: str,
+        file_size: int,
+        source_sha256: str,
+        index_fingerprint: str,
+        normalized_pdf_path: str,
+        canonical_text_path: str,
+    ) -> Reservation:
+        """Atomic reservation + document/run/task-index initialization.
+
+        One Lua script: either the reservation AND every record exist, or
+        nothing does — a retry can never receive IDs whose document or
+        original status URL is missing. Replay/conflict semantics match
+        reserve(). Atomicity boundary for one upload only (no outbox/fencing).
+        """
+        value = encode_reservation(
+            request_fingerprint=request_fingerprint,
+            doc_id=doc_id,
+            task_id=task_id,
+            run_id=run_id,
+            title=title,
+        )
+        document = _document_mapping(
+            title=title,
+            file_path=file_path,
+            file_size=file_size,
+            source_sha256=source_sha256,
+            index_fingerprint=index_fingerprint,
+            task_id=task_id,
+            run_id=run_id,
+            normalized_pdf_path=normalized_pdf_path,
+            canonical_text_path=canonical_text_path,
+        )
+        run = _run_mapping(run_id=run_id, doc_id=doc_id, attempt=1, task_id=task_id)
+        # redis-py stubs type eval as Awaitable[str] | str; this client is
+        # always the synchronous one and the script returns a 2-element array.
+        result = cast(
+            list,
+            self.client.eval(
+                _INITIALIZE_UPLOAD_LUA,
+                6,
+                f"idem:{reserve_key}",
+                f"doc:{doc_id}:meta",
+                "documents:set",
+                f"run:{run_id}:meta",
+                f"doc:{doc_id}:runs",
+                f"task:{task_id}",
+                value,
+                json.dumps(document, ensure_ascii=False),
+                json.dumps(run, ensure_ascii=False),
+                doc_id,
+                run_id,
+            ),
+        )
+        if int(result[0]) == 1:
+            return Reservation(True, request_fingerprint, doc_id, task_id, run_id, title)
+        return _reservation_from_existing(
+            cast(str, result[1] or ""), request_fingerprint, reserve_key
+        )
 
     def release_reservation(self, reserve_key: str) -> None:
         """Drop a reservation (auto-key failed-submission takeover only)."""

@@ -296,3 +296,136 @@ def test_task_status_derives_from_records_not_stale_celery_result(api, job_store
     # Task listing uses the same stable logical task identity.
     tasks = client.get("/documents/tasks", params={"status": "completed"})
     assert [t["task_id"] for t in tasks.json()["tasks"]] == [task_id]
+
+
+# ---------------------------------------------------------------------------
+# Atomic upload initialization (no partial reservation/document windows)
+# ---------------------------------------------------------------------------
+
+
+def test_failed_initialization_leaves_no_partial_state_and_retry_succeeds(
+    api, job_store
+):
+    import redis.exceptions
+
+    client, submitted, tmp_path = api
+    # Corrupt a collection key so initialization fails its pre-flight checks.
+    job_store.client.set("documents:set", "corrupted")
+    content = _pdf(tmp_path, "a.pdf", "Alpha")
+
+    # The upload fails as a technical error — never a 202 with phantom IDs.
+    with pytest.raises(redis.exceptions.ResponseError, match="WRONGTYPE"):
+        _upload(client, content, key="key-atomic")
+
+    # Nothing partial: no reservation, no document, no run, no task index.
+    assert job_store.client.keys("idem:*") == []
+    assert job_store.client.keys("doc:*") == []
+    assert job_store.client.keys("run:*") == []
+    assert job_store.client.keys("task:*") == []
+
+    # The identical retry initializes fully and every returned URL resolves.
+    job_store.client.delete("documents:set")
+    retry = _upload(client, content, key="key-atomic")
+    assert retry.status_code == 202
+    body = retry.json()
+    assert client.get(body["status_url"]).status_code == 200
+    assert client.get(body["document_url"]).status_code == 200
+    # The duplicate file from the failed attempt was cleaned on replay.
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+
+
+def test_concurrent_initialization_has_one_winner(job_store):
+    import threading
+
+    results = []
+    errors = []
+
+    def attempt():
+        try:
+            results.append(
+                job_store.initialize_upload(
+                    reserve_key="client:race-init",
+                    request_fingerprint="f" * 64,
+                    doc_id="doc-race",
+                    task_id="task-race",
+                    run_id="run-race",
+                    title="Race",
+                    file_path="/tmp/race.pdf",
+                    file_size=1,
+                    source_sha256="a" * 64,
+                    index_fingerprint="f" * 64,
+                    normalized_pdf_path="/tmp/race.norm.pdf",
+                    canonical_text_path="/tmp/race.canonical.txt",
+                )
+            )
+        except Exception as exc:  # pragma: no cover - failure reporting
+            errors.append(exc)
+
+    threads = [threading.Thread(target=attempt) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors
+    winners = [r for r in results if r.won]
+    assert len(winners) == 1, f"expected exactly one initialization winner, got {len(winners)}"
+    assert all(r.doc_id == "doc-race" and r.task_id == "task-race" for r in results)
+    # The records exist exactly once and are consistent.
+    assert job_store.get_document("doc-race")["current_run_id"] == "run-race"
+    assert job_store.get_run("run-race")["task_id"] == "task-race"
+    assert job_store.get_doc_id_for_task("task-race") == "doc-race"
+
+
+def test_initialize_upload_conflict_detection_matches_reserve(job_store):
+    from app.api.errors import IdempotencyConflictError
+
+    first = job_store.initialize_upload(
+        reserve_key="client:conflict-init",
+        request_fingerprint="f" * 64,
+        doc_id="doc-1",
+        task_id="task-1",
+        run_id="run-1",
+        title="One",
+        file_path="/tmp/1.pdf",
+        file_size=1,
+        source_sha256="a" * 64,
+        index_fingerprint="f" * 64,
+        normalized_pdf_path="/tmp/1.norm.pdf",
+        canonical_text_path="/tmp/1.canonical.txt",
+    )
+    assert first.won is True
+
+    replay = job_store.initialize_upload(
+        reserve_key="client:conflict-init",
+        request_fingerprint="f" * 64,
+        doc_id="doc-2",
+        task_id="task-2",
+        run_id="run-2",
+        title="One",
+        file_path="/tmp/2.pdf",
+        file_size=1,
+        source_sha256="a" * 64,
+        index_fingerprint="f" * 64,
+        normalized_pdf_path="/tmp/2.norm.pdf",
+        canonical_text_path="/tmp/2.canonical.txt",
+    )
+    assert replay.won is False
+    assert replay.doc_id == "doc-1"  # the original IDs, never the new ones
+    assert job_store.get_document("doc-2") is None
+
+    with pytest.raises(IdempotencyConflictError):
+        job_store.initialize_upload(
+            reserve_key="client:conflict-init",
+            request_fingerprint="0" * 64,  # different content
+            doc_id="doc-3",
+            task_id="task-3",
+            run_id="run-3",
+            title="One",
+            file_path="/tmp/3.pdf",
+            file_size=1,
+            source_sha256="b" * 64,
+            index_fingerprint="f" * 64,
+            normalized_pdf_path="/tmp/3.norm.pdf",
+            canonical_text_path="/tmp/3.canonical.txt",
+        )
