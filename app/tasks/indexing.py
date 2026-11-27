@@ -285,7 +285,11 @@ def recover_interrupted_runs(*, job_store: JobStore, vector_store: VectorStore, 
             report["failed"].append(doc_id)
             continue
 
-        new_run_id, new_task_id = new_id(), new_id()
+        # The public task_id identifies the LOGICAL indexing operation and
+        # must survive recovery: the replacement run reuses it, so the
+        # original status URL keeps working (run_id identifies the attempt).
+        new_run_id = new_id()
+        new_task_id = doc.get("task_id") or new_id()
         job_store.create_run(run_id=new_run_id, doc_id=doc_id, attempt=attempt + 1, task_id=new_task_id)
         job_store.update_document(
             doc_id,

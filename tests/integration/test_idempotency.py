@@ -266,3 +266,33 @@ def test_title_resolution_end_to_end(api):
     content = _pdf(tmp_path, "a.pdf", "Alpha")
     response = _upload(client, content, title="   ", filename="annual report.pdf")
     assert response.json()["title"] == "annual report"
+
+
+def test_task_status_derives_from_records_not_stale_celery_result(api, job_store):
+    """The public task URL tracks the document's current run: after a
+    recovery-style replacement (same logical task, new run) the original URL
+    reports the replacement's state even though the original Celery result
+    is permanently pending."""
+    client, _, tmp_path = api
+    content = _pdf(tmp_path, "a.pdf", "Alpha")
+    upload = _upload(client, content, key="key-status")
+    task_id = upload.json()["task_id"]
+    doc_id = upload.json()["doc_id"]
+
+    # Recovery-shaped replacement: new current run under the SAME public task.
+    new_run_id = "run-replacement"
+    job_store.create_run(run_id=new_run_id, doc_id=doc_id, attempt=2, task_id=task_id)
+    job_store.update_document(doc_id, current_run_id=new_run_id, status="processing")
+    job_store.update_run(new_run_id, status="persisted", expected_chunk_count="3")
+    assert job_store.publish_run(doc_id=doc_id, run_id=new_run_id)
+
+    status = client.get(f"/documents/tasks/{task_id}")
+    assert status.status_code == 200
+    payload = status.json()
+    assert payload["status"] == "completed"
+    assert payload["result"]["run_id"] == new_run_id
+    assert payload["result"]["doc_id"] == doc_id
+
+    # Task listing uses the same stable logical task identity.
+    tasks = client.get("/documents/tasks", params={"status": "completed"})
+    assert [t["task_id"] for t in tasks.json()["tasks"]] == [task_id]

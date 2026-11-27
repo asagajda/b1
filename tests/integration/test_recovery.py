@@ -11,6 +11,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from qdrant_client.models import SparseVector
@@ -530,3 +531,106 @@ def test_startup_collection_init_success_proceeds(monkeypatch, caplog, tmp_path)
 
     assert calls["n"] == 1
     assert "Qdrant collection ready" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# The original public task URL stays correct through recovery
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def api(job_store, vector_store, tmp_path, monkeypatch):
+    """Documents router against the real stores with recorded dispatch."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import app.api.documents as documents_module
+    from app.api.errors import register_error_handlers
+
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+
+    submitted = []
+
+    def fake_submit(*, task_id, doc_id, run_id, file_path, title):
+        submitted.append(
+            {"task_id": task_id, "doc_id": doc_id, "run_id": run_id, "file_path": file_path}
+        )
+
+    monkeypatch.setattr(documents_module, "submit_index_task", fake_submit)
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(documents_module.router)
+    app.dependency_overrides[documents_module.get_job_store] = lambda: job_store
+
+    return TestClient(app), submitted, tmp_path
+
+
+def test_original_task_url_reports_replacement_run_through_recovery(
+    api, job_store, vector_store, tmp_path
+):
+    client, submitted, _ = api
+    source_dir = tmp_path / "fixtures"
+    source_dir.mkdir(exist_ok=True)
+    content = Path(make_pdf(source_dir / "a.pdf", [PAGE_ONE, PAGE_TWO])).read_bytes()
+
+    # 1. Upload and capture the public status URL.
+    upload = client.post(
+        "/documents",
+        files={"file": ("a.pdf", content, "application/pdf")},
+        headers={"Idempotency-Key": "key-recovery"},
+    )
+    assert upload.status_code == 202
+    body = upload.json()
+    task_id, doc_id, status_url = body["task_id"], body["doc_id"], body["status_url"]
+    assert status_url == f"/documents/tasks/{task_id}"
+    assert len(submitted) == 1
+
+    # 2. The broker loses the message: the submission goes stale and startup
+    #    recovery requeues the document as a replacement run.
+    stale_at = (datetime.now(timezone.utc) - timedelta(seconds=3600)).isoformat()
+    old_run_id = job_store.get_document(doc_id)["current_run_id"]
+    job_store.update_run(old_run_id, submitted_at=stale_at)
+    report = recover_interrupted_runs(
+        job_store=job_store,
+        vector_store=vector_store,
+        submit=lambda **kwargs: submitted.append(kwargs),
+    )
+    assert report["requeued"] == [doc_id]
+    doc = job_store.get_document(doc_id)
+    new_run_id = doc["current_run_id"]
+    assert new_run_id != old_run_id
+
+    # 3. The replacement run completes while the ORIGINAL Celery task result
+    #    stays pending/absent (the fake broker never executed it).
+    result = _execute_run(
+        job_store, vector_store, tmp_path, doc_id, new_run_id, submitted[-1]["file_path"]
+    )
+    assert result["status"] == "completed"
+
+    # 4. Polling the ORIGINAL URL must report the completed state and the
+    #    accepted replacement run — never the stale Celery pending state.
+    status = client.get(status_url)
+    assert status.status_code == 200
+    payload = status.json()
+    assert payload["status"] == "completed"
+    assert payload["result"]["run_id"] == new_run_id
+
+    # 5. A late failure of the superseded attempt must not clobber the
+    #    accepted replacement.
+    job_store.fail_run(
+        run_id=old_run_id, doc_id=doc_id, code="INTERNAL_ERROR", message="late"
+    )
+    status = client.get(status_url)
+    assert status.json()["status"] == "completed"
+    assert status.json()["result"]["run_id"] == new_run_id
+
+    # 6. Replaying the original idempotency key returns the same public URL.
+    replay = client.post(
+        "/documents",
+        files={"file": ("a.pdf", content, "application/pdf")},
+        headers={"Idempotency-Key": "key-recovery"},
+    )
+    assert replay.status_code == 202
+    assert replay.json()["status_url"] == status_url
+    assert replay.json()["task_id"] == task_id

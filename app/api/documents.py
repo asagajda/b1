@@ -286,36 +286,40 @@ def list_tasks(
 
 @router.get("/tasks/{task_id}", response_model=TaskStatusResponse)
 def get_task_status(task_id: str, job_store: JobStore = Depends(get_job_store)):
-    """Get the status of an indexing task; unknown task IDs return 404."""
+    """Get the status of an indexing task; unknown task IDs return 404.
+
+    The task_id is the LOGICAL indexing operation: status is resolved from
+    the document record and its current run (kept truthful by the worker and
+    by startup recovery), never from Celery result metadata — an AsyncResult
+    belonging to an obsolete run attempt may be pending, failed, or stale and
+    must not leak into the public contract.
+    """
     doc_id = job_store.get_doc_id_for_task(task_id)
     if doc_id is None:
         raise TaskNotFoundError(f"Task {task_id} not found")
 
-    from app.tasks.celery_app import celery_app
-
-    result = celery_app.AsyncResult(task_id)
-
-    status_map = {
-        "PENDING": TaskStatus.PENDING,
-        "STARTED": TaskStatus.PROCESSING,
-        "PROCESSING": TaskStatus.PROCESSING,
-        "PROGRESS": TaskStatus.PROCESSING,
-        "SUCCESS": TaskStatus.COMPLETED,
-        "FAILURE": TaskStatus.FAILED,
-        "RETRY": TaskStatus.PROCESSING,
-    }
-
-    status = status_map.get(result.state, TaskStatus.PENDING)
+    doc = job_store.get_document(doc_id) or {}
+    try:
+        status = TaskStatus(doc.get("status", "pending"))
+    except ValueError:
+        status = TaskStatus.PENDING
 
     response = TaskStatusResponse(task_id=task_id, status=status, doc_id=doc_id)
 
     if status == TaskStatus.COMPLETED:
-        if isinstance(result.result, dict):
-            response.result = result.result
+        accepted = doc.get("accepted_run_id") or ""
+        run = job_store.get_run(accepted) or {}
+        response.result = {
+            "doc_id": doc_id,
+            "run_id": accepted,
+            "num_chunks": int(
+                run.get("expected_chunk_count") or doc.get("num_chunks") or 0
+            ),
+            "status": "completed",
+        }
     elif status == TaskStatus.FAILED:
         # Safe stored message only — never raw exception text.
-        meta = job_store.get_document(doc_id) or {}
-        response.error = meta.get("error_message") or "Indexing failed"
+        response.error = doc.get("error_message") or "Indexing failed"
 
     return response
 
