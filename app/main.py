@@ -8,10 +8,13 @@ from fastapi import FastAPI
 
 from app.config import settings
 from app.api.documents import router as documents_router
+from app.api.errors import register_error_handlers
+from app.api.health import router as health_router
 from app.api.questions import router as questions_router
 from app.services.vector_store import vector_store
-from app.services.search import embedding_service, get_global_bm25
-from app.tasks.indexing import _rebuild_global_bm25
+from app.services.reranker import reranker
+from app.services.search import embedding_service
+from app.services.sparse_encoder import sparse_encoder
 
 
 @asynccontextmanager
@@ -42,16 +45,19 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Could not pre-load embedding model: {e}")
 
-    # Rebuild global BM25 from existing data
+    # Pre-load sparse encoder (downloads tokenizer/stopword files on first run)
     try:
-        _rebuild_global_bm25()
-        bm25 = get_global_bm25()
-        if bm25:
-            logger.info(f"Global BM25 loaded: {bm25.n_docs} docs, vocab={len(bm25.vocab)}")
-        else:
-            logger.info("No existing data for BM25 (will build on first indexing)")
+        _ = sparse_encoder.model
+        logger.info("Sparse encoder pre-loaded")
     except Exception as e:
-        logger.warning(f"Could not rebuild global BM25: {e}")
+        logger.warning(f"Could not pre-load sparse encoder: {e}")
+
+    # Pre-load reranker; readiness reports not-ready until every model is usable
+    try:
+        _ = reranker.model
+        logger.info("Reranker pre-loaded")
+    except Exception as e:
+        logger.warning(f"Could not pre-load reranker: {e}")
 
     yield
 
@@ -70,11 +76,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+register_error_handlers(app)
+
+app.include_router(health_router)
 app.include_router(documents_router)
 app.include_router(questions_router)
-
-
-@app.get("/health")
-async def health_check():
-    """Health check endpoint."""
-    return {"status": "ok"}

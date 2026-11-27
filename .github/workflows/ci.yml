@@ -1,0 +1,121 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  fast:
+    # Ruff, focused mypy, unit tests, frozen-lock diff, shell syntax, Compose
+    # validity. Integration modules import service clients the fast job
+    # intentionally does not install, so the unit suite is path-limited
+    # (marker deselection happens after import).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+      - run: python -m ruff check app tests
+      - name: Focused mypy (handoff-named modules, not whole-repo strict)
+        run: >
+          python -m mypy
+          app/services/evidence.py
+          app/services/ingestion.py
+          app/services/reliability.py
+          app/services/job_store.py
+      - run: python -m pytest tests/unit -m "not integration and not live and not ocr" --strict-markers
+      - name: Shell syntax check (tracked scripts, if any)
+        run: |
+          scripts=$(git ls-files '*.sh' || true)
+          if [ -n "$scripts" ]; then
+            for script in $scripts; do bash -n "$script"; done
+          fi
+      - name: Frozen transitive lock is up to date
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip freeze --exclude-editable | grep -vE '^(pip|setuptools|wheel)==' > /tmp/lock.txt
+          diff -u requirements-lock.txt /tmp/lock.txt
+      - run: cp .env.example .env
+      - run: docker compose config --quiet
+
+  integration:
+    # Required real-store tests: they FAIL (never skip) when services are
+    # unreachable, so this job cannot silently pass without Redis/Qdrant.
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      qdrant:
+        image: qdrant/qdrant:v1.12.1
+        ports:
+          - 6333:6333
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt -r requirements-dev.txt
+      - run: cp .env.example .env
+      - name: Wait for Qdrant (bounded; its image has no curl, so use Python)
+        run: |
+          python - <<'EOF'
+          import time
+          import urllib.request
+
+          deadline = time.monotonic() + 90
+          while True:
+              try:
+                  with urllib.request.urlopen(
+                      "http://localhost:6333/healthz", timeout=2
+                  ) as response:
+                      if response.status == 200:
+                          break
+              except Exception:
+                  pass
+              if time.monotonic() > deadline:
+                  raise SystemExit("Qdrant did not become ready within 90s")
+              time.sleep(2)
+          EOF
+      - name: Run required integration tests
+        env:
+          INTEGRATION_REDIS_URL: redis://localhost:6379/15
+          INTEGRATION_QDRANT_URL: http://localhost:6333
+        run: python -m pytest -m integration --strict-markers
+
+  ocr:
+    # Real-Tesseract tests: they FAIL (never skip) when the binaries or
+    # language data are missing, so the job installs them explicitly.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng poppler-utils
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt -r requirements-dev.txt
+      - run: cp .env.example .env
+      - run: python -m pytest -m ocr --strict-markers

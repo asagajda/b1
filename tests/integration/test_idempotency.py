@@ -1,0 +1,268 @@
+"""Upload idempotency wire contract against real Redis.
+
+Catches: double indexing on retries, conflicting key reuse going undetected,
+orphaned upload files on dedup, raw broker errors leaking into responses, and
+races where two concurrent uploads both win the reservation.
+"""
+
+import threading
+from pathlib import Path
+
+import pytest
+
+from tests.helpers.pdfgen import make_pdf
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture()
+def api(job_store, tmp_path, monkeypatch):
+    """Minimal app with the documents router, DI'd store, recorded dispatch."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import app.api.documents as documents_module
+    from app.api.errors import register_error_handlers
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+
+    submitted = []
+
+    def fake_submit(*, task_id, doc_id, run_id, file_path, title):
+        submitted.append(
+            {"task_id": task_id, "doc_id": doc_id, "run_id": run_id, "file_path": file_path}
+        )
+
+    monkeypatch.setattr(documents_module, "submit_index_task", fake_submit)
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(documents_module.router)
+    app.dependency_overrides[documents_module.get_job_store] = lambda: job_store
+
+    return TestClient(app), submitted, tmp_path
+
+
+def _pdf(tmp_path, name: str, text: str) -> bytes:
+    # Fixture sources live in a subdirectory so *.pdf glob assertions on the
+    # upload dir (tmp_path itself) only ever count uploaded files.
+    source_dir = tmp_path / "fixtures"
+    source_dir.mkdir(exist_ok=True)
+    return Path(make_pdf(source_dir / name, [text])).read_bytes()
+
+
+def _upload(client, content: bytes, *, key: str | None = None, title: str | None = None,
+            filename: str = "doc.pdf"):
+    data = {}
+    if title is not None:
+        data["title"] = title
+    headers = {}
+    if key is not None:
+        headers["Idempotency-Key"] = key
+    return client.post(
+        "/documents",
+        files={"file": (filename, content, "application/pdf")},
+        data=data,
+        headers=headers,
+    )
+
+
+def test_same_key_same_request_replays_identical_ids(api):
+    client, submitted, tmp_path = api
+    content = _pdf(tmp_path, "a.pdf", "Alpha contract text")
+
+    first = _upload(client, content, key="key-1", title="Contract")
+    second = _upload(client, content, key="key-1", title="Contract")
+
+    assert first.status_code == 202 and second.status_code == 202
+    body1, body2 = first.json(), second.json()
+    assert body1["doc_id"] == body2["doc_id"]
+    assert body1["task_id"] == body2["task_id"]
+    assert body1["status_url"] == body2["status_url"]
+    assert body1["document_url"] == body2["document_url"]
+    assert first.headers["Location"] == body1["status_url"]
+    assert second.headers["Location"] == body2["status_url"]
+    assert len(submitted) == 1, "replay must not dispatch a second indexing task"
+    # The replayed duplicate upload file must not linger next to the original.
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+
+
+def test_same_key_different_content_returns_409(api):
+    client, submitted, tmp_path = api
+    first = _upload(client, _pdf(tmp_path, "a.pdf", "Alpha"), key="key-2")
+    conflict = _upload(client, _pdf(tmp_path, "b.pdf", "Different bytes entirely"), key="key-2")
+
+    assert first.status_code == 202
+    assert conflict.status_code == 409
+    body = conflict.json()
+    assert body["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+    assert body["error"]["retryable"] is False
+    assert len(submitted) == 1
+    # The rejected duplicate upload must not leak a file into the upload dir.
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+
+
+def test_same_key_different_title_returns_409(api):
+    client, _, tmp_path = api
+    content = _pdf(tmp_path, "a.pdf", "Alpha")
+    _upload(client, content, key="key-3", title="Title A")
+    conflict = _upload(client, content, key="key-3", title="Title B")
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+
+
+def test_no_key_identical_content_deduplicates(api):
+    client, submitted, tmp_path = api
+    content = _pdf(tmp_path, "a.pdf", "Alpha")
+    first = _upload(client, content, title="Same")
+    second = _upload(client, content, title="Same")
+
+    assert first.json()["doc_id"] == second.json()["doc_id"]
+    assert len(submitted) == 1
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+
+
+def test_keyed_upload_also_deduplicates_later_keyless_uploads(api):
+    """A keyed upload publishes the content-hash reservation, so a key-less
+    retry of the same bytes/title replays it instead of re-indexing."""
+    client, submitted, tmp_path = api
+    content = _pdf(tmp_path, "a.pdf", "Alpha")
+    keyed = _upload(client, content, key="key-x", title="Same")
+    assert keyed.status_code == 202
+
+    keyless = _upload(client, content, title="Same")
+
+    assert keyless.status_code == 202
+    assert keyless.json()["doc_id"] == keyed.json()["doc_id"]
+    assert keyless.json()["task_id"] == keyed.json()["task_id"]
+    assert len(submitted) == 1, "key-less replay must not dispatch a second task"
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+
+
+def test_different_key_same_content_still_creates_a_new_document(api):
+    """Different Idempotency-Keys are distinct logical uploads: content-hash
+    dedup only applies to key-less uploads, never across client keys."""
+    client, submitted, tmp_path = api
+    content = _pdf(tmp_path, "a.pdf", "Alpha")
+    first = _upload(client, content, key="key-y1", title="Same")
+    second = _upload(client, content, key="key-y2", title="Same")
+
+    assert first.status_code == 202 and second.status_code == 202
+    assert first.json()["doc_id"] != second.json()["doc_id"]
+    assert len(submitted) == 2
+
+
+def test_concurrent_same_key_reservations_have_one_winner(job_store):
+    results = []
+    errors = []
+
+    def attempt():
+        try:
+            results.append(
+                job_store.reserve(
+                    reserve_key="client:race",
+                    request_fingerprint="f" * 64,
+                    doc_id="doc-race",
+                    task_id="task-race",
+                    run_id="run-race",
+                    title="Race",
+                )
+            )
+        except Exception as exc:  # pragma: no cover - failure reporting
+            errors.append(exc)
+
+    threads = [threading.Thread(target=attempt) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors
+    winners = [r for r in results if r.won]
+    assert len(winners) == 1, f"expected exactly one reservation winner, got {len(winners)}"
+    assert all(r.doc_id == "doc-race" and r.task_id == "task-race" for r in results)
+
+
+def test_idempotency_key_over_128_chars_rejected(api):
+    client, _, tmp_path = api
+    response = _upload(client, _pdf(tmp_path, "a.pdf", "Alpha"), key="k" * 129)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_submission_failure_is_recorded_safely_and_replayed(api, monkeypatch):
+    client, submitted, tmp_path = api
+
+    def failing_submit(**kwargs):
+        raise ConnectionError("broker secret-host down")
+
+    import app.api.documents as documents_module
+
+    monkeypatch.setattr(documents_module, "submit_index_task", failing_submit)
+
+    content = _pdf(tmp_path, "a.pdf", "Alpha")
+    response = _upload(client, content, key="key-4")
+    assert response.status_code == 202
+    body = response.json()
+    assert body["status"] == "failed"
+    assert "broker secret-host down" not in response.text
+
+    doc = client.get(f"/documents/{body['doc_id']}")
+    assert doc.status_code == 200
+    assert doc.json()["status"] == "failed"
+    assert "broker secret-host down" not in doc.text
+
+    replay = _upload(client, content, key="key-4")
+    assert replay.status_code == 202
+    assert replay.json()["doc_id"] == body["doc_id"]
+    assert replay.json()["task_id"] == body["task_id"]
+    assert replay.json()["status"] == "failed"
+    assert len(submitted) == 0
+
+
+def test_auto_key_failed_submission_can_be_retried_with_fresh_ids(api, monkeypatch):
+    client, submitted, tmp_path = api
+    import app.api.documents as documents_module
+
+    def failing_submit(**kwargs):
+        raise ConnectionError("broker down")
+
+    monkeypatch.setattr(documents_module, "submit_index_task", failing_submit)
+    content = _pdf(tmp_path, "a.pdf", "Alpha")
+    failed = _upload(client, content)
+    assert failed.json()["status"] == "failed"
+
+    def working_submit(*, task_id, doc_id, run_id, file_path, title):
+        submitted.append({"task_id": task_id, "doc_id": doc_id, "run_id": run_id})
+
+    monkeypatch.setattr(documents_module, "submit_index_task", working_submit)
+    retried = _upload(client, content)
+
+    assert retried.status_code == 202
+    assert retried.json()["status"] == "pending"
+    assert retried.json()["doc_id"] != failed.json()["doc_id"]
+    assert len(submitted) == 1
+
+
+def test_get_document_returns_info_and_404_envelope(api):
+    client, _, tmp_path = api
+    response = _upload(client, _pdf(tmp_path, "a.pdf", "Alpha"), title="Contract")
+    doc_id = response.json()["doc_id"]
+
+    doc = client.get(f"/documents/{doc_id}")
+    assert doc.status_code == 200
+    assert doc.json()["doc_id"] == doc_id
+    assert doc.json()["title"] == "Contract"
+
+    missing = client.get("/documents/does-not-exist")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "DOCUMENT_NOT_FOUND"
+
+
+def test_title_resolution_end_to_end(api):
+    client, _, tmp_path = api
+    content = _pdf(tmp_path, "a.pdf", "Alpha")
+    response = _upload(client, content, title="   ", filename="annual report.pdf")
+    assert response.json()["title"] == "annual report"

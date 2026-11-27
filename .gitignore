@@ -3,3 +3,29 @@ node_modules/
 dist/
 build/
 *.log
+
+# Secrets — never commit real environment files
+.env
+.env.*
+!.env.example
+
+# Python / test / type caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Coverage
+.coverage
+htmlcov/
+coverage.xml
+
+# Local storage and generated scratch output
+uploads/
+data/
+eval_output/
+
+# Local-only planning/task-tracking state (never part of the delivery)
+.zcode/
+.beads/

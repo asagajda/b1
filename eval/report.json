@@ -1,0 +1,888 @@
+{
+  "created_at": "2026-11-27T00:15:02.047304+00:00",
+  "code_revision": "bfc25f9d95a2a301fe24c5c401a2f7878b80ca7b",
+  "dirty_tree": true,
+  "dataset_path": "/eval/dataset.jsonl",
+  "dataset_sha256": "d900e30cb27f3ba3c8004563a6a24708f2141ab518bbe19010b949237a43ae0c",
+  "models": {
+    "embedding": "intfloat/multilingual-e5-base",
+    "sparse": "Qdrant/bm25",
+    "reranker": "BAAI/bge-reranker-v2-m3",
+    "llm": "qwen2.5:7b"
+  },
+  "index_fingerprint": "003d7e827a5bd20d12818a94ff7f18abeb1c965cd02f7d64fe8974b29dc4a533",
+  "settings": {
+    "fusion_method": "rrf",
+    "dense_search_limit": 50,
+    "sparse_search_limit": 50,
+    "reranker_top_k": 30,
+    "reranker_output_k": 5,
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "llm_num_ctx": 8192,
+    "llm_max_tokens": 2048,
+    "context_safety_tokens": 256,
+    "llm_provider": "ollama"
+  },
+  "semantic_review": "pending_manual_checklist",
+  "assembled_from": [
+    "report-retrieval.json",
+    "report-qa.json",
+    "report-smoke.json"
+  ],
+  "commands": {
+    "retrieval": {
+      "status": "failed",
+      "summary": {
+        "total": 20,
+        "passed": 19,
+        "failed": 1,
+        "errors": 0,
+        "latency_ms": {
+          "p50": 14105.036077002296,
+          "p95": 19252.974379996886
+        }
+      },
+      "retrieval_recall": {
+        "dense": 1.0,
+        "sparse": 1.0,
+        "fused": 1.0,
+        "reranked": 0.9411764705882353,
+        "context": 0.9411764705882353
+      },
+      "cases": [
+        {
+          "case_id": "wb-exact-gdp-2015",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 216635.1448709902,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "wb-exact-key-rate",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 14105.036077002296,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "wb-exact-oil-2016",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "failed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 15728.3941610076,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": false,
+            "context": false
+          },
+          "failures": [
+            {
+              "kind": "gold_not_in_context",
+              "recall": {
+                "dense": true,
+                "sparse": true,
+                "fused": true,
+                "reranked": false,
+                "context": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "wb-exact-ruble-2015",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 16877.16184000601,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "wb-name-team-lead",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 19252.974379996886,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "wb-paraphrase-consumption",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "paraphrase",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 15770.64179100853,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "wb-paraphrase-gni",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "paraphrase",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 16919.560042006196,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "wb-multipart-forecast",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "multipart",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 16272.435160004534,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "wb-multipart-oil-ruble",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "multipart",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 16864.660580991767,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "wb-conditional-pessimistic",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "conditional",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 16556.705173003138,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "wb-absent-agriculture",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "absent",
+          "status": "passed",
+          "expected_found": false,
+          "actual_found": null,
+          "latency_ms": 18596.912388005876,
+          "recall": null,
+          "failures": []
+        },
+        {
+          "case_id": "ca-exact-payment",
+          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 381.07272899651434,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "cb-exact-payment",
+          "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 310.44724899402354,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "ca-isolation-penalty",
+          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+          "kind": "isolation",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 392.9318279988365,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "cb-isolation-report",
+          "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
+          "kind": "isolation",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 334.24712500709575,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "ca-paraphrase-penalty",
+          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+          "kind": "paraphrase",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 413.23355298663955,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "ab-stateless-followup",
+          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+          "kind": "stateless",
+          "status": "passed",
+          "expected_found": false,
+          "actual_found": null,
+          "latency_ms": 401.54080600768793,
+          "recall": null,
+          "failures": []
+        },
+        {
+          "case_id": "cc-exact-survival",
+          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 271.1327440047171,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "cc-conditional-termination",
+          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
+          "kind": "conditional",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 280.9134299895959,
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": true,
+            "context": true
+          },
+          "failures": []
+        },
+        {
+          "case_id": "cc-absent-governing-law",
+          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
+          "kind": "absent",
+          "status": "passed",
+          "expected_found": false,
+          "actual_found": null,
+          "latency_ms": 257.08194899198133,
+          "recall": null,
+          "failures": []
+        }
+      ],
+      "failures": [
+        {
+          "case_id": "wb-exact-oil-2016",
+          "kind": "gold_not_in_context",
+          "recall": {
+            "dense": true,
+            "sparse": true,
+            "fused": true,
+            "reranked": false,
+            "context": false
+          }
+        }
+      ]
+    },
+    "qa": {
+      "status": "failed",
+      "summary": {
+        "total": 20,
+        "passed": 16,
+        "failed": 2,
+        "errors": 2,
+        "latency_ms": {
+          "p50": 13949.220626003807,
+          "p95": 18238.664631004212
+        }
+      },
+      "answerability": {
+        "tp": 14,
+        "fn": 1,
+        "fp": 0,
+        "tn": 3
+      },
+      "cases": [
+        {
+          "case_id": "wb-exact-gdp-2015",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 17145.10154799791,
+          "recall": null,
+          "citations": 3,
+          "failures": []
+        },
+        {
+          "case_id": "wb-exact-key-rate",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 17898.04509500391,
+          "recall": null,
+          "citations": 4,
+          "failures": []
+        },
+        {
+          "case_id": "wb-exact-oil-2016",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 17262.562075004098,
+          "recall": null,
+          "citations": 4,
+          "failures": []
+        },
+        {
+          "case_id": "wb-exact-ruble-2015",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 16445.47562999651,
+          "recall": null,
+          "citations": 1,
+          "failures": []
+        },
+        {
+          "case_id": "wb-name-team-lead",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 19207.150684000226,
+          "recall": null,
+          "citations": 1,
+          "failures": []
+        },
+        {
+          "case_id": "wb-paraphrase-consumption",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "paraphrase",
+          "status": "failed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 16685.207160000573,
+          "recall": null,
+          "citations": 3,
+          "failures": [
+            {
+              "kind": "required_fact_missing",
+              "facts": [
+                "9,6%"
+              ]
+            }
+          ]
+        },
+        {
+          "case_id": "wb-paraphrase-gni",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "paraphrase",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 18238.664631004212,
+          "recall": null,
+          "citations": 2,
+          "failures": []
+        },
+        {
+          "case_id": "wb-multipart-forecast",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "multipart",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 16397.311752007226,
+          "recall": null,
+          "citations": 3,
+          "failures": []
+        },
+        {
+          "case_id": "wb-multipart-oil-ruble",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "multipart",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 14556.999230000656,
+          "recall": null,
+          "citations": 2,
+          "failures": []
+        },
+        {
+          "case_id": "wb-conditional-pessimistic",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "conditional",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 13949.220626003807,
+          "recall": null,
+          "citations": 2,
+          "failures": []
+        },
+        {
+          "case_id": "wb-absent-agriculture",
+          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+          "kind": "absent",
+          "status": "passed",
+          "expected_found": false,
+          "actual_found": false,
+          "latency_ms": 14679.435464000562,
+          "recall": null,
+          "citations": 0,
+          "failures": []
+        },
+        {
+          "case_id": "ca-exact-payment",
+          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 1436.6202550008893,
+          "recall": null,
+          "citations": 1,
+          "failures": []
+        },
+        {
+          "case_id": "cb-exact-payment",
+          "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 1465.250849010772,
+          "recall": null,
+          "citations": 1,
+          "failures": []
+        },
+        {
+          "case_id": "ca-isolation-penalty",
+          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+          "kind": "isolation",
+          "status": "error",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 2110.1193290087394,
+          "recall": null,
+          "failures": [
+            {
+              "kind": "api_error",
+              "error_type": "http_502",
+              "status_code": 502
+            }
+          ]
+        },
+        {
+          "case_id": "cb-isolation-report",
+          "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
+          "kind": "isolation",
+          "status": "error",
+          "expected_found": true,
+          "actual_found": null,
+          "latency_ms": 1346.335726993857,
+          "recall": null,
+          "failures": [
+            {
+              "kind": "api_error",
+              "error_type": "http_502",
+              "status_code": 502
+            }
+          ]
+        },
+        {
+          "case_id": "ca-paraphrase-penalty",
+          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+          "kind": "paraphrase",
+          "status": "failed",
+          "expected_found": true,
+          "actual_found": false,
+          "latency_ms": 652.202868994209,
+          "recall": null,
+          "citations": 0,
+          "failures": [
+            {
+              "kind": "found_mismatch",
+              "expected": true,
+              "actual": false
+            },
+            {
+              "kind": "required_fact_missing",
+              "facts": [
+                "0.1%",
+                "5%"
+              ]
+            }
+          ]
+        },
+        {
+          "case_id": "ab-stateless-followup",
+          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+          "kind": "stateless",
+          "status": "passed",
+          "expected_found": false,
+          "actual_found": false,
+          "latency_ms": 541.0434799996438,
+          "recall": null,
+          "citations": 0,
+          "failures": []
+        },
+        {
+          "case_id": "cc-exact-survival",
+          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
+          "kind": "exact",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 1204.1477610036964,
+          "recall": null,
+          "citations": 1,
+          "failures": []
+        },
+        {
+          "case_id": "cc-conditional-termination",
+          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
+          "kind": "conditional",
+          "status": "passed",
+          "expected_found": true,
+          "actual_found": true,
+          "latency_ms": 1293.0143749981653,
+          "recall": null,
+          "citations": 1,
+          "failures": []
+        },
+        {
+          "case_id": "cc-absent-governing-law",
+          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
+          "kind": "absent",
+          "status": "passed",
+          "expected_found": false,
+          "actual_found": false,
+          "latency_ms": 476.6419160005171,
+          "recall": null,
+          "citations": 0,
+          "failures": []
+        }
+      ],
+      "failures": [
+        {
+          "case_id": "wb-paraphrase-consumption",
+          "kind": "required_fact_missing",
+          "facts": [
+            "9,6%"
+          ]
+        },
+        {
+          "case_id": "ca-isolation-penalty",
+          "kind": "api_error",
+          "error_type": "http_502",
+          "status_code": 502
+        },
+        {
+          "case_id": "cb-isolation-report",
+          "kind": "api_error",
+          "error_type": "http_502",
+          "status_code": 502
+        },
+        {
+          "case_id": "ca-paraphrase-penalty",
+          "kind": "found_mismatch",
+          "expected": true,
+          "actual": false
+        },
+        {
+          "case_id": "ca-paraphrase-penalty",
+          "kind": "required_fact_missing",
+          "facts": [
+            "0.1%",
+            "5%"
+          ]
+        }
+      ]
+    },
+    "smoke": {
+      "status": "failed",
+      "summary": {
+        "total": 6,
+        "passed": 5,
+        "failed": 1,
+        "errors": 0,
+        "latency_ms": {
+          "p50": 3559.642594002071,
+          "p95": 15066.588917994522
+        }
+      },
+      "cases": [
+        {
+          "scenario": "upload_ready",
+          "status": "passed",
+          "latency_ms": 67.20889698772226,
+          "details": {
+            "doc_ids": {
+              "wb-rer": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+              "contract-a": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+              "contract-b": "b7ade87c-d693-4306-ab31-843b10127a17",
+              "contract-c": "0a7674c4-9edb-4274-9748-c11b9e531e7d"
+            }
+          },
+          "failures": []
+        },
+        {
+          "scenario": "exact_answer",
+          "status": "passed",
+          "latency_ms": 15066.588917994522,
+          "details": {
+            "case_id": "wb-exact-gdp-2015",
+            "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+            "found": true,
+            "first_citation": {
+              "page_from": null,
+              "char_start": 27820,
+              "char_end": 28789
+            }
+          },
+          "failures": []
+        },
+        {
+          "scenario": "paraphrase_answer",
+          "status": "passed",
+          "latency_ms": 13019.16232900112,
+          "details": {
+            "case_id": "wb-paraphrase-consumption",
+            "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+            "found": true,
+            "first_citation": {
+              "page_from": null,
+              "char_start": 47608,
+              "char_end": 48534
+            }
+          },
+          "failures": []
+        },
+        {
+          "scenario": "absent_answer",
+          "status": "passed",
+          "latency_ms": 13114.296885003569,
+          "details": {
+            "case_id": "wb-absent-agriculture",
+            "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
+            "found": false,
+            "first_citation": null
+          },
+          "failures": []
+        },
+        {
+          "scenario": "isolation_pair",
+          "status": "failed",
+          "latency_ms": 3559.642594002071,
+          "details": {
+            "ca-isolation-penalty": {
+              "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
+              "answer": ""
+            },
+            "cb-isolation-report": {
+              "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
+              "answer": ""
+            }
+          },
+          "failures": [
+            {
+              "case_id": "ca-isolation-penalty",
+              "kind": "api_error",
+              "status_code": 502
+            },
+            {
+              "case_id": "ca-isolation-penalty",
+              "kind": "required_fact_missing",
+              "facts": [
+                "0.1%",
+                "5%"
+              ]
+            },
+            {
+              "case_id": "cb-isolation-report",
+              "kind": "api_error",
+              "status_code": 502
+            },
+            {
+              "case_id": "cb-isolation-report",
+              "kind": "required_fact_missing",
+              "facts": [
+                "3rd business day"
+              ]
+            }
+          ]
+        },
+        {
+          "scenario": "statelessness",
+          "status": "passed",
+          "latency_ms": 607.373897000798,
+          "details": {
+            "followup_found": false,
+            "history_rejected_status": 422
+          },
+          "failures": []
+        }
+      ],
+      "failures": [
+        {
+          "case_id": "ca-isolation-penalty",
+          "kind": "api_error",
+          "status_code": 502
+        },
+        {
+          "case_id": "ca-isolation-penalty",
+          "kind": "required_fact_missing",
+          "facts": [
+            "0.1%",
+            "5%"
+          ]
+        },
+        {
+          "case_id": "cb-isolation-report",
+          "kind": "api_error",
+          "status_code": 502
+        },
+        {
+          "case_id": "cb-isolation-report",
+          "kind": "required_fact_missing",
+          "facts": [
+            "3rd business day"
+          ]
+        }
+      ]
+    }
+  },
+  "findings": [
+    "retrieval wb-exact-oil-2016: gold evidence reaches dense/sparse/fused but the reranker (output_k=5) drops it before the context — a real reranker-recall limit on multi-mention numeric facts.",
+    "qa wb-paraphrase-consumption: correct content retrieved and cited, but the answer paraphrased away the exact 9,6% figure (required-fact miss).",
+    "qa ca-isolation-penalty + cb-isolation-report: EVIDENCE_REJECTED 502 — qwen2.5:7b cited an out-of-range evidence id on a 1-2-fragment context; the evidence layer correctly refused instead of fabricating a citation. Reproduces across runs.",
+    "qa ca-paraphrase-penalty: model returned found=false although the penalty clause was in context (answerability miss).",
+    "smoke isolation_pair fails for the same two EVIDENCE_REJECTED cases; all other scenarios pass with captured IDs."
+  ]
+}

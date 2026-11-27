@@ -1,0 +1,25 @@
+# VCS / task-tracking / planning state
+.git
+.beads
+.zcode
+
+# Tool caches
+.opencode
+.vite
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Environment files (all, including examples) — runtime env comes from Compose env_file
+.env
+.env.*
+
+# Local storage and generated scratch output
+uploads/
+data/
+eval_output/
+task.docx

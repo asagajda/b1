@@ -4,20 +4,33 @@ uvicorn[standard]==0.34.0
 python-multipart==0.0.20
 
 # Task queue
-celery[redis]==5.4.0
-redis==5.2.1
+celery[redis]==5.6.0
+redis==6.4.0
 
 # Vector store
 qdrant-client==1.12.1
 
+# Sparse embeddings (Qdrant/bm25, MiniCOIL, ...)
+fastembed==0.9.1
+
 # PDF processing
 pymupdf4llm==0.0.17
 
-# LangChain ecosystem
-langchain==0.3.14
-langchain-community==0.3.14
+# DOCX normalization + page-selective OCR adapters (system tools in the image)
+pdf2image==1.17.0
+pytesseract==0.3.13
+
+# LangChain ecosystem. App code imports only the focused packages below
+# (core comes transitively); the langchain/langchain-community metapackages
+# were removed with the legacy Ragas eval path.
+langchain-text-splitters==0.3.9
 langchain-huggingface==0.2.0
-langchain-ollama==0.2.2
+langchain-ollama==0.3.8
+# Hosted openai-compatible provider option (LLM_PROVIDER=openai-compatible);
+# openai is also imported for exception classification in reliability.py.
+langchain-openai==0.3.29
+openai==1.99.5
+ollama==0.6.3
 
 # ML models
 sentence-transformers==3.3.1
@@ -28,7 +41,9 @@ transformers==4.47.1
 pydantic==2.10.4
 pydantic-settings==2.7.1
 
-# Retry & resilience
+# Retry & resilience: app code uses the shared wrapper in
+# app/services/reliability.py; tenacity stays pinned only because
+# langchain-core requires it transitively.
 tenacity==9.0.0
 
 # Utilities

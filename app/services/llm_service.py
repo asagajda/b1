@@ -1,106 +1,185 @@
-"""LLM service: generate answers from context using LangChain + Ollama."""
+"""LLM service: structured answer-draft generation via LangChain.
+
+The model returns only claim text and evidence IDs (AnswerDraft); citation
+assembly and authorization live in app.services.evidence. Generation is a
+single structured call with deterministic settings. Provider construction
+goes through build_chat_model (local Ollama by default, hosted
+openai-compatible endpoints as an explicit option); transient provider
+failures retry through the shared reliability wrapper (bounded attempts,
+monotonic deadline, 503/504 mapping), while malformed output is a 502
+LLM_OUTPUT_INVALID after exactly one call — never a silent repair loop.
+"""
 
 import logging
-from typing import Optional
 
-from langchain_ollama import ChatOllama
-from langchain_core.messages import SystemMessage, HumanMessage
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+from langchain_core.exceptions import OutputParserException
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import ValidationError
 
-from app.config import settings
+from app.api.errors import LLMOutputInvalidError
+from app.config import Settings, settings
+from app.models.schemas import AnswerDraft
+from app.services.reliability import Deadline, RetryPolicy, call_with_retry
 
 logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """\
-Ты — ассистент для анализа документов. Отвечай на вопросы СТРОГО по предоставленному контексту из документа.
+Ты — ассистент для анализа документов. Отвечай строго по пронумерованным фрагментам контекста.
+
+Формат ответа — JSON:
+- found: true, если в контексте есть сведения для ответа, иначе false;
+- claims: список утверждений ответа (пустой, если found=false).
+
+Каждое утверждение:
+- text: одно законченное утверждение на языке вопроса;
+- evidence_ids: номера фрагментов [1..N], которые подтверждают это утверждение.
 
 Правила:
-1. Используй ТОЛЬКО информацию из предоставленного контекста.
-2. Каждое утверждение в ответе должно подтверждаться фрагментом контекста.
-3. Если в контексте нет информации для ответа на вопрос, начни ответ ровно с маркера [НЕТ_ИНФОРМАЦИИ] и кратко объясни, какой именно информации не хватает.
-4. Не добавляй информацию из собственных знаний.
-5. Отвечай на том же языке, на котором задан вопрос.
+1. Используй ТОЛЬКО информацию из фрагментов; ничего не добавляй от себя.
+2. Каждое утверждение обязано ссылаться хотя бы на один фрагмент через evidence_ids.
+3. Числа, проценты и суммы в утверждении должны точно совпадать с фрагментами.
+4. Если сведений для ответа недостаточно, верни {"found": false, "claims": []}.
 """
-
-NO_INFO_MARKER = "[НЕТ_ИНФОРМАЦИИ]"
 
 
 def _build_context(chunks: list[dict]) -> str:
-    """Format chunks into a numbered context block."""
+    """Format chunks as evidence-numbered fragments: [1] is evidence id 1."""
     parts = []
     for i, chunk in enumerate(chunks):
-        header = chunk.get("section", "")
-        page = chunk.get("page_from", "?")
-        text = chunk.get("text", "")
-        parts.append(f"[Фрагмент {i + 1}] (стр. {page}" + (f"{', раздел: ' + header if header else ''})")
-        parts.append(text)
+        location = f"стр. {chunk.get('page_from', '?')}"
+        if chunk.get("section"):
+            location += f", раздел: {chunk['section']}"
+        parts.append(f"[{i + 1}] ({location})")
+        parts.append(chunk.get("text", ""))
         parts.append("")
     return "\n".join(parts)
 
 
-class LLMService:
-    """Generate answers using a chat LLM via LangChain."""
+def build_chat_model(cfg: Settings) -> BaseChatModel:
+    """Construct the chat model for the configured provider.
 
-    def __init__(self):
-        self._llm: Optional[ChatOllama] = None
+    Both adapters expose the same with_structured_output(AnswerDraft)
+    contract. SDK-level retries are disabled/absent everywhere — the shared
+    reliability wrapper owns retry policy. The API key is passed as a raw
+    value only into the client constructor; it is never logged. Provider
+    packages import lazily so this module loads without them.
+    """
+    if cfg.llm_provider == "openai-compatible":
+        from langchain_openai import ChatOpenAI
+
+        logger.info(
+            "Initializing LLM: provider=openai-compatible model=%s base_url=%s",
+            cfg.llm_model,
+            cfg.llm_base_url,
+        )
+        return ChatOpenAI(
+            model=cfg.llm_model,
+            base_url=cfg.llm_base_url,
+            api_key=cfg.llm_api_key.get_secret_value(),
+            temperature=cfg.llm_temperature,
+            max_tokens=cfg.llm_max_tokens,
+            request_timeout=cfg.llm_request_timeout_seconds,
+            max_retries=0,  # SDK default is 2; the shared wrapper owns retries
+        )
+
+    from langchain_ollama import ChatOllama
+
+    logger.info(
+        "Initializing LLM: provider=ollama model=%s base_url=%s num_ctx=%d",
+        cfg.llm_model,
+        cfg.llm_base_url,
+        cfg.llm_num_ctx,
+    )
+    return ChatOllama(
+        model=cfg.llm_model,
+        base_url=cfg.llm_base_url,
+        temperature=cfg.llm_temperature,
+        num_predict=cfg.llm_max_tokens,
+        num_ctx=cfg.llm_num_ctx,
+        # Per-attempt client timeout; the ollama client has no retry loop.
+        sync_client_kwargs={"timeout": cfg.llm_request_timeout_seconds},
+    )
+
+
+class LLMService:
+    """Generate structured answer drafts with a chat model.
+
+    ``chat_model`` is the test seam: any object whose
+    ``with_structured_output(AnswerDraft)`` returns a runnable with
+    ``invoke(messages)``. The default builds the configured provider via
+    build_chat_model, lazily, so importing this module never requires the
+    provider stack.
+    """
+
+    def __init__(self, chat_model=None):
+        self._llm = chat_model
+        self._structured = None
 
     @property
-    def llm(self) -> ChatOllama:
+    def llm(self):
         if self._llm is None:
-            logger.info(
-                f"Initializing LLM: model={settings.llm_model}, "
-                f"base_url={settings.llm_base_url}"
-            )
-            self._llm = ChatOllama(
-                model=settings.llm_model,
-                base_url=settings.llm_base_url,
-                temperature=settings.llm_temperature,
-                num_predict=settings.llm_max_tokens,
-            )
+            self._llm = build_chat_model(settings)
             logger.info("LLM initialized")
         return self._llm
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=2, min=4, max=30),
-        retry=retry_if_exception_type((ConnectionError, TimeoutError, Exception)),
-        reraise=True,
-    )
-    def answer(self, question: str, chunks: list[dict]) -> str:
-        """
-        Generate an answer to a question based on the provided chunks.
-        
-        Returns the raw LLM response text.
-        """
-        context = _build_context(chunks)
+    @property
+    def structured(self):
+        if self._structured is None:
+            self._structured = self.llm.with_structured_output(AnswerDraft)
+        return self._structured
 
+    def generate_draft(self, question: str, chunks: list[dict]) -> AnswerDraft:
+        """One structured generation call for the current question.
+
+        Exactly two messages (system contract + context/question) — no
+        conversation history. Transient provider failures (transport errors,
+        selected 408/429/5xx) retry through the shared wrapper with a bounded
+        attempt count and the outer QA deadline; exhausted availability is a
+        503, an unmeetable wait a 504. OutputParserException, a None result,
+        or a result that fails AnswerDraft validation all raise
+        LLMOutputInvalidError after exactly one call — deterministic output
+        failures are never retried. Non-retryable provider errors (401/403/
+        422, schema) propagate untouched.
+        """
         messages = [
             SystemMessage(content=SYSTEM_PROMPT),
-            HumanMessage(content=(
-                f"Контекст из документа:\n{context}\n\n"
-                f"Вопрос: {question}\n\n"
-                f"Ответ:"
-            )),
+            HumanMessage(
+                content=(
+                    f"Фрагменты документа:\n{_build_context(chunks)}\n"
+                    f"Вопрос: {question}"
+                )
+            ),
         ]
 
-        response = self.llm.invoke(messages)
-        answer_text = response.content.strip()
-        logger.info(f"LLM response length: {len(answer_text)} chars")
-        return answer_text
+        try:
+            result = call_with_retry(
+                lambda: self.structured.invoke(messages),
+                policy=RetryPolicy.from_settings(),
+                deadline=Deadline(settings.qa_deadline_seconds),
+            )
+        except OutputParserException as exc:
+            logger.warning(
+                "Structured output parsing failed (%s, %d chars of messages)",
+                type(exc).__name__,
+                sum(len(m.content) for m in messages),
+            )
+            raise LLMOutputInvalidError() from exc
 
+        if result is None:
+            logger.warning("Structured output returned None")
+            raise LLMOutputInvalidError()
+        if not isinstance(result, AnswerDraft):
+            try:
+                result = AnswerDraft.model_validate(result)
+            except ValidationError as exc:
+                logger.warning("Structured output failed draft validation")
+                raise LLMOutputInvalidError() from exc
 
-def parse_answer(raw: str) -> tuple[bool, str]:
-    """
-    Parse LLM response to determine if the answer was found.
-    
-    Returns (found, clean_answer).
-    """
-    if NO_INFO_MARKER in raw:
-        clean = raw.replace(NO_INFO_MARKER, "").strip()
-        if not clean:
-            clean = "В документе нет сведений, необходимых для ответа на вопрос."
-        return False, clean
-    return True, raw
+        logger.info(
+            "LLM draft: found=%s claims=%d", result.found, len(result.claims)
+        )
+        return result
 
 
 # Singleton

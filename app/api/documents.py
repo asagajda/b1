@@ -1,125 +1,303 @@
 """API routes for document management: upload, list, task status."""
 
-import os
-import uuid
 import logging
-import redis
-from datetime import datetime, timezone
+import uuid
+from pathlib import Path
+from typing import Optional
 
-from fastapi import APIRouter, UploadFile, File, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 
 from app.config import settings
 from app.models.schemas import (
     DocumentUploadResponse,
     DocumentInfo,
     DocumentListResponse,
+    TaskInfo,
+    TaskListResponse,
     TaskStatusResponse,
     TaskStatus,
 )
-from app.tasks.indexing import index_document
+from app.api.errors import DocumentNotFoundError, IdempotencyConflictError, TaskNotFoundError
+from app.services.file_store import StoredUpload, save_upload
+from app.services.fingerprint import (
+    compute_request_fingerprint,
+    get_current_index_fingerprint,
+    hash_idempotency_key,
+    resolve_title,
+)
+from app.services.ingestion import normalized_pdf_path_for
+from app.services.job_store import (
+    ERR_TASK_SUBMISSION_FAILED,
+    JobStore,
+    Reservation,
+    get_job_store,
+)
+from app.tasks.celery_app import submit_index_task
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-_redis = redis.Redis.from_url(settings.redis_url, decode_responses=True)
+
+def _record_for(reservation: Reservation, status: str) -> dict:
+    return {
+        "doc_id": reservation.doc_id,
+        "title": reservation.title,
+        "task_id": reservation.task_id,
+        "status": status,
+        "status_url": f"/documents/tasks/{reservation.task_id}",
+        "document_url": f"/documents/{reservation.doc_id}",
+    }
 
 
-def _get_doc_meta(doc_id: str) -> dict:
-    return _redis.hgetall(f"doc:{doc_id}:meta")
+def _register_and_dispatch(
+    *,
+    stored: StoredUpload,
+    form_title: Optional[str],
+    idempotency_key: Optional[str],
+    job_store: JobStore,
+) -> dict:
+    """Resolve identity, atomically reserve, create records, dispatch.
+
+    Synchronous (runs in the threadpool): Redis and broker calls must never
+    block the event loop.
+    """
+    title = resolve_title(form_title=form_title, original_filename=stored.original_filename)
+    index_fingerprint = get_current_index_fingerprint()
+    request_fingerprint = compute_request_fingerprint(
+        source_sha256=stored.sha256, title=title, index_fingerprint=index_fingerprint
+    )
+    if idempotency_key is not None:
+        reserve_key = f"client:{hash_idempotency_key(idempotency_key)}"
+    else:
+        reserve_key = f"auto:{request_fingerprint}"
+
+    def _reserve() -> Reservation:
+        return job_store.reserve(
+            reserve_key=reserve_key,
+            request_fingerprint=request_fingerprint,
+            doc_id=str(uuid.uuid4()),
+            task_id=str(uuid.uuid4()),
+            run_id=str(uuid.uuid4()),
+            title=title,
+        )
+
+    reservation = _reserve()
+
+    if not reservation.won and idempotency_key is None:
+        # Header-less clients cannot rotate their key; a permanently failed
+        # record must not block re-uploading the same content forever.
+        existing = job_store.get_document(reservation.doc_id)
+        if existing is not None and existing.get("status") == "failed":
+            job_store.release_reservation(reserve_key)
+            reservation = _reserve()
+
+    if reservation.won and idempotency_key is not None:
+        # Publish the content-hash reservation too, so a later key-less upload
+        # of the same content/title/config deduplicates onto this document
+        # instead of silently re-indexing a duplicate. A corrupted content
+        # reservation must never fail the keyed upload itself.
+        try:
+            job_store.reserve(
+                reserve_key=f"auto:{request_fingerprint}",
+                request_fingerprint=request_fingerprint,
+                doc_id=reservation.doc_id,
+                task_id=reservation.task_id,
+                run_id=reservation.run_id,
+                title=reservation.title,
+            )
+        except Exception:
+            logger.warning(
+                f"Could not publish content reservation for doc_id={reservation.doc_id}"
+            )
+
+    if not reservation.won:
+        # Replay: drop the just-saved duplicate file (ours, never the winner's)
+        # and return the recorded IDs without a second indexing execution.
+        Path(stored.path).unlink(missing_ok=True)
+        doc = job_store.get_document(reservation.doc_id)
+        status = (doc or {}).get("status", "pending")
+        logger.info(f"Idempotent replay: doc_id={reservation.doc_id}")
+        return _record_for(reservation, status)
+
+    canonical_text_path = str(
+        Path(settings.upload_dir) / f"{reservation.doc_id}.canonical.txt"
+    )
+    job_store.create_document(
+        doc_id=reservation.doc_id,
+        title=reservation.title,
+        file_path=stored.path,
+        file_size=stored.size_bytes,
+        source_sha256=stored.sha256,
+        index_fingerprint=index_fingerprint,
+        task_id=reservation.task_id,
+        run_id=reservation.run_id,
+        normalized_pdf_path=normalized_pdf_path_for(
+            stored.path, upload_dir=settings.upload_dir, doc_id=reservation.doc_id
+        ),
+        canonical_text_path=canonical_text_path,
+    )
+    job_store.create_run(
+        run_id=reservation.run_id,
+        doc_id=reservation.doc_id,
+        attempt=1,
+        task_id=reservation.task_id,
+    )
+
+    status = "pending"
+    try:
+        submit_index_task(
+            task_id=reservation.task_id,
+            doc_id=reservation.doc_id,
+            run_id=reservation.run_id,
+            file_path=stored.path,
+            title=reservation.title,
+        )
+        job_store.mark_submitted(reservation.run_id)
+    except Exception:
+        # Safe failure: the record keeps a stable code, never raw broker errors.
+        logger.exception(f"Broker submission failed for doc_id={reservation.doc_id}")
+        job_store.fail_run(
+            run_id=reservation.run_id,
+            doc_id=reservation.doc_id,
+            code=ERR_TASK_SUBMISSION_FAILED,
+            message="Task submission failed",
+        )
+        status = "failed"
+
+    return _record_for(reservation, status)
 
 
 @router.post("", response_model=DocumentUploadResponse, status_code=202)
 async def upload_document(
+    response: Response,
     file: UploadFile = File(...),
-    title: str = Query(default=None, description="Optional document title"),
+    title: Optional[str] = Form(default=None),
+    idempotency_key: Optional[str] = Header(
+        default=None, alias="Idempotency-Key", max_length=128
+    ),
+    job_store: JobStore = Depends(get_job_store),
 ):
     """
     Upload a PDF document and start background indexing.
-    
-    Returns the document ID and Celery task ID for status tracking.
+
+    Optional `Idempotency-Key` header: retrying with the same key and the same
+    content/title returns the original identifiers without re-indexing;
+    reusing the key with different content returns 409 IDEMPOTENCY_CONFLICT.
+    Without a key, identical content/title/index configuration deduplicates
+    automatically.
     """
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are accepted")
+    stored = await save_upload(
+        file, upload_dir=settings.upload_dir, max_bytes=settings.upload_max_bytes
+    )
+    try:
+        record = await run_in_threadpool(
+            _register_and_dispatch,
+            stored=stored,
+            form_title=title,
+            idempotency_key=idempotency_key,
+            job_store=job_store,
+        )
+    except IdempotencyConflictError:
+        # Conflict means we will not register this upload: drop the duplicate
+        # file instead of leaking it next to the winner's.
+        Path(stored.path).unlink(missing_ok=True)
+        raise
+    response.headers["Location"] = record["status_url"]
+    logger.info(
+        f"Upload accepted: doc_id={record['doc_id']}, size={stored.size_bytes}, "
+        f"status={record['status']}"
+    )
+    return DocumentUploadResponse(**record)
 
-    doc_id = str(uuid.uuid4())
-    doc_title = title or file.filename
 
-    # Save uploaded file
-    os.makedirs(settings.upload_dir, exist_ok=True)
-    file_path = os.path.join(settings.upload_dir, f"{doc_id}.pdf")
-    
-    content = await file.read()
-    with open(file_path, "wb") as f:
-        f.write(content)
-
-    file_size = len(content)
-    logger.info(f"Saved upload: doc_id={doc_id}, size={file_size}, path={file_path}")
-
-    # Store initial metadata
-    _redis.hset(f"doc:{doc_id}:meta", mapping={
-        "title": doc_title,
-        "status": "pending",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "file_size": str(file_size),
-        "file_path": file_path,
-    })
-    _redis.sadd("documents:set", doc_id)
-
-    # Launch Celery task
-    task = index_document.apply_async(args=[doc_id, file_path, doc_title])
-    task_id = task.id
-
-    # Store task_id in metadata
-    _redis.hset(f"doc:{doc_id}:meta", "task_id", task_id)
-
-    return DocumentUploadResponse(
+def _to_document_info(doc_id: str, meta: dict) -> DocumentInfo:
+    try:
+        status = TaskStatus(meta.get("status", "pending"))
+    except ValueError:
+        status = TaskStatus.PENDING
+    return DocumentInfo(
         doc_id=doc_id,
-        title=doc_title,
-        task_id=task_id,
-        status=TaskStatus.PENDING,
+        title=meta.get("title", "Unknown"),
+        status=status,
+        num_chunks=int(meta["num_chunks"]) if meta.get("num_chunks") else None,
+        created_at=meta.get("created_at"),
+        error=meta.get("error_message") or meta.get("error") or None,
     )
 
 
 @router.get("", response_model=DocumentListResponse)
-async def list_documents():
+def list_documents(job_store: JobStore = Depends(get_job_store)):
     """List all uploaded documents with their status."""
-    doc_ids = _redis.smembers("documents:set")
-    documents = []
-
-    for doc_id in doc_ids:
-        meta = _get_doc_meta(doc_id)
-        if not meta:
-            continue
-
-        status_str = meta.get("status", "unknown")
-        try:
-            status = TaskStatus(status_str)
-        except ValueError:
-            status = TaskStatus.PENDING
-
-        documents.append(DocumentInfo(
-            doc_id=doc_id,
-            title=meta.get("title", "Unknown"),
-            status=status,
-            num_chunks=int(meta["num_chunks"]) if "num_chunks" in meta else None,
-            created_at=meta.get("created_at"),
-            error=meta.get("error"),
-        ))
-
-    # Sort by creation time (newest first)
+    metas = job_store.get_documents(job_store.list_documents())
+    documents = [_to_document_info(doc_id, meta) for doc_id, meta in metas.items()]
     documents.sort(key=lambda d: d.created_at or "", reverse=True)
     return DocumentListResponse(documents=documents)
 
 
+@router.get("/tasks", response_model=TaskListResponse)
+def list_tasks(
+    status: Optional[TaskStatus] = Query(default=None, description="Filter by status; default: in-progress only"),
+    job_store: JobStore = Depends(get_job_store),
+):
+    """
+    List indexing tasks.
+
+    By default returns only in-progress tasks (pending/processing).
+    Pass ?status=completed|failed|pending|processing to filter explicitly.
+
+    Status is read from the document records in Redis (written by the
+    indexing task), so a task whose worker died mid-run may appear
+    stuck in "processing" until startup recovery requeues it — use
+    /documents/tasks/{task_id} for the authoritative state of one task.
+    """
+    in_progress = {TaskStatus.PENDING, TaskStatus.PROCESSING}
+    metas = job_store.get_documents(job_store.list_documents())
+    tasks = []
+
+    for doc_id, meta in metas.items():
+        task_id = meta.get("task_id")
+        if not task_id:
+            continue
+
+        try:
+            task_status = TaskStatus(meta.get("status", "pending"))
+        except ValueError:
+            continue
+
+        if status is not None:
+            if task_status != status:
+                continue
+        elif task_status not in in_progress:
+            continue
+
+        tasks.append(TaskInfo(
+            task_id=task_id,
+            doc_id=doc_id,
+            title=meta.get("title", "Unknown"),
+            status=task_status,
+            created_at=meta.get("created_at"),
+        ))
+
+    tasks.sort(key=lambda t: t.created_at or "", reverse=True)
+    return TaskListResponse(tasks=tasks)
+
+
 @router.get("/tasks/{task_id}", response_model=TaskStatusResponse)
-async def get_task_status(task_id: str):
-    """Get the status of an indexing task."""
+def get_task_status(task_id: str, job_store: JobStore = Depends(get_job_store)):
+    """Get the status of an indexing task; unknown task IDs return 404."""
+    doc_id = job_store.get_doc_id_for_task(task_id)
+    if doc_id is None:
+        raise TaskNotFoundError(f"Task {task_id} not found")
+
     from app.tasks.celery_app import celery_app
 
     result = celery_app.AsyncResult(task_id)
 
     status_map = {
         "PENDING": TaskStatus.PENDING,
+        "STARTED": TaskStatus.PROCESSING,
         "PROCESSING": TaskStatus.PROCESSING,
         "PROGRESS": TaskStatus.PROCESSING,
         "SUCCESS": TaskStatus.COMPLETED,
@@ -127,30 +305,38 @@ async def get_task_status(task_id: str):
         "RETRY": TaskStatus.PROCESSING,
     }
 
-    celery_state = result.state
-    status = status_map.get(celery_state, TaskStatus.PENDING)
+    status = status_map.get(result.state, TaskStatus.PENDING)
 
-    response = TaskStatusResponse(
-        task_id=task_id,
-        status=status,
-    )
+    response = TaskStatusResponse(task_id=task_id, status=status, doc_id=doc_id)
 
     if status == TaskStatus.COMPLETED:
-        response.result = result.result
-        # Try to get doc_id from result
         if isinstance(result.result, dict):
-            response.doc_id = result.result.get("doc_id")
+            response.result = result.result
     elif status == TaskStatus.FAILED:
-        response.error = str(result.result) if result.result else "Unknown error"
-        # Try to get doc_id from task metadata
-        # Search through document metadata
-        for doc_id in _redis.smembers("documents:set"):
-            meta = _get_doc_meta(doc_id)
-            if meta.get("task_id") == task_id:
-                response.doc_id = doc_id
-                break
-    elif status == TaskStatus.PROCESSING:
-        if isinstance(result.info, dict):
-            response.doc_id = result.info.get("doc_id")
+        # Safe stored message only — never raw exception text.
+        meta = job_store.get_document(doc_id) or {}
+        response.error = meta.get("error_message") or "Indexing failed"
 
     return response
+
+
+@router.get("/{doc_id}/source")
+def get_document_source(doc_id: str, job_store: JobStore = Depends(get_job_store)):
+    """Download the normalized page-addressable PDF for a document.
+
+    Available only after document lookup and verification of an accepted
+    published run plus an existing server-owned normalized file (404/409
+    otherwise). DOCX uploads download as their normalized PDF — the form all
+    citations refer to. No authentication/ACL subsystem is added or claimed.
+    """
+    path = job_store.resolve_source_download(doc_id)
+    return FileResponse(path, media_type="application/pdf", filename=f"{doc_id}.pdf")
+
+
+@router.get("/{doc_id}", response_model=DocumentInfo)
+def get_document(doc_id: str, job_store: JobStore = Depends(get_job_store)):
+    """Get one document's metadata (the upload response's document_url)."""
+    meta = job_store.get_document(doc_id)
+    if meta is None:
+        raise DocumentNotFoundError(f"Document {doc_id} not found")
+    return _to_document_info(doc_id, meta)

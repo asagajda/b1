@@ -1,5 +1,6 @@
-"""Qdrant vector store operations: collection management, upsert, hybrid search."""
+"""Qdrant vector store operations: collection management, run-scoped upsert, hybrid search."""
 
+import math
 import uuid
 import logging
 from typing import Optional
@@ -11,108 +12,212 @@ from qdrant_client.models import (
     VectorParams,
     SparseVectorParams,
     SparseIndexParams,
+    Modifier,
     Distance,
     Filter,
     FieldCondition,
     MatchValue,
     PayloadSchemaType,
     Prefetch,
-    ScrollRequest,
+    Fusion,
+    FusionQuery,
 )
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 
+from app.api.errors import EmbeddingOutputInvalidError, IndexConfigChangedError
 from app.config import settings
+from app.services.reliability import Deadline, RetryPolicy, call_with_retry
 
 logger = logging.getLogger(__name__)
+
+_FUSIONS = {"rrf": Fusion.RRF, "dbsf": Fusion.DBSF}
+
+# Every filterable field used by run-scoped queries must be indexed.
+_PAYLOAD_INDEXES = ("doc_id", "run_id")
+
+
+def _qdrant_stage_deadline(policy: RetryPolicy) -> Deadline:
+    """Bounded stage budget: every attempt's client timeout plus max delays."""
+    seconds = (
+        settings.qdrant_timeout_seconds * policy.max_attempts
+        + policy.max_delay_seconds * (policy.max_attempts - 1)
+    )
+    return Deadline(seconds)
+
+
+def _validate_dense_vector(vector: list[float], label: str) -> None:
+    """Reject wrong-dimension or non-finite dense vectors before any Qdrant call."""
+    if len(vector) != settings.embedding_dim:
+        raise EmbeddingOutputInvalidError(
+            f"Dense vector ({label}) has dimension {len(vector)}, "
+            f"expected {settings.embedding_dim}"
+        )
+    if not all(math.isfinite(component) for component in vector):
+        raise EmbeddingOutputInvalidError(
+            f"Dense vector ({label}) contains non-finite components"
+        )
+
+
+def _validate_sparse_vector(vector: SparseVector, label: str) -> None:
+    """Reject misaligned/negative/non-finite sparse vectors before any Qdrant call."""
+    indices = list(vector.indices)
+    values = list(vector.values)
+    if len(indices) != len(values):
+        raise EmbeddingOutputInvalidError(
+            f"Sparse vector ({label}) has {len(indices)} indices "
+            f"but {len(values)} values"
+        )
+    if any(not isinstance(i, int) or i < 0 for i in indices):
+        raise EmbeddingOutputInvalidError(
+            f"Sparse vector ({label}) has a negative index"
+        )
+    if not all(math.isfinite(v) for v in values):
+        raise EmbeddingOutputInvalidError(
+            f"Sparse vector ({label}) contains non-finite values"
+        )
+
+
+def _resolve_fusion(method: str) -> Fusion:
+    """Map FUSION_METHOD config to Qdrant fusion.
+
+    Unknown values are a configuration error, never a silent fallback:
+    Settings validates FUSION_METHOD at startup, so an unknown value here
+    means the settings contract was bypassed.
+    """
+    try:
+        return _FUSIONS[method.lower()]
+    except KeyError:
+        raise ValueError(
+            f"Unsupported FUSION_METHOD {method!r}; expected one of {sorted(_FUSIONS)}"
+        ) from None
+
+
+def point_id_for(doc_id: str, run_id: str, chunk_index: int) -> str:
+    """Deterministic point ID: independent attempts can never overwrite each other."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{doc_id}:{run_id}:{chunk_index}"))
 
 
 class VectorStore:
     """Manages Qdrant collection and operations for document fragments."""
 
-    def __init__(self):
-        self.client = QdrantClient(url=settings.qdrant_url, timeout=60)
-        self.collection = settings.qdrant_collection
+    def __init__(self, url: str | None = None, collection: str | None = None):
+        self.client = QdrantClient(
+            url=url or settings.qdrant_url, timeout=settings.qdrant_timeout_seconds
+        )
+        self.collection = collection or settings.qdrant_collection
 
     # ------------------------------------------------------------------
     # Collection management
     # ------------------------------------------------------------------
 
     def ensure_collection(self) -> None:
-        """Create collection if it doesn't exist, with dense + sparse vectors."""
+        """Create the collection if missing; otherwise validate compatibility.
+
+        Payload indexes for every filter field are ensured idempotently in both
+        branches. An existing collection whose dense/sparse configuration does
+        not match the current settings is rejected with an actionable error —
+        silently querying it would return vectors from another configuration.
+        """
         collections = [c.name for c in self.client.get_collections().collections]
-        if self.collection in collections:
-            logger.info(f"Collection '{self.collection}' already exists")
-            return
+        if self.collection not in collections:
+            logger.info(f"Creating collection '{self.collection}'")
+            self.client.create_collection(
+                collection_name=self.collection,
+                vectors_config={
+                    "dense": VectorParams(
+                        size=settings.embedding_dim,
+                        distance=Distance.COSINE,
+                    )
+                },
+                sparse_vectors_config={
+                    # Qdrant/bm25 (FastEmbed) emits TF-only weights and expects
+                    # Qdrant to apply IDF from collection statistics at query time.
+                    "sparse": SparseVectorParams(
+                        index=SparseIndexParams(on_disk=False),
+                        modifier=Modifier.IDF if settings.sparse_idf_modifier else None,
+                    )
+                },
+            )
+        self._ensure_payload_indexes()
+        self._validate_collection()
 
-        logger.info(f"Creating collection '{self.collection}'")
-        self.client.create_collection(
-            collection_name=self.collection,
-            vectors={
-                "dense": VectorParams(
-                    size=settings.embedding_dim,
-                    distance=Distance.COSINE,
-                )
-            },
-            sparse_vectors={
-                "sparse": SparseVectorParams(
-                    index=SparseIndexParams(on_disk=False)
-                )
-            },
-        )
-        # Create payload index on doc_id for fast filtering
-        self.client.create_payload_index(
-            collection_name=self.collection,
-            field_name="doc_id",
-            field_schema=PayloadSchemaType.KEYWORD,
-        )
-        logger.info(f"Collection '{self.collection}' created with payload index on doc_id")
+    def _ensure_payload_indexes(self) -> None:
+        for field in _PAYLOAD_INDEXES:
+            self.client.create_payload_index(
+                collection_name=self.collection,
+                field_name=field,
+                field_schema=PayloadSchemaType.KEYWORD,
+            )
 
-    def delete_document(self, doc_id: str) -> None:
-        """Delete all points belonging to a document."""
-        self.client.delete(
-            collection_name=self.collection,
-            points_selector=Filter(
-                must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
-            ),
-        )
-        logger.info(f"Deleted all points for doc_id={doc_id}")
+    def _validate_collection(self) -> None:
+        """Fail fast when the existing collection cannot hold current vectors."""
+        info = self.client.get_collection(self.collection)
+
+        dense_cfg = (info.config.params.vectors or {}).get("dense")
+        if dense_cfg is None or dense_cfg.size != settings.embedding_dim:
+            actual = None if dense_cfg is None else dense_cfg.size
+            raise IndexConfigChangedError(
+                f"Collection '{self.collection}' dense dimension is {actual}, "
+                f"but EMBEDDING_DIM={settings.embedding_dim}. Recreate the collection "
+                f"and re-index documents (never delete developer volumes without approval)."
+            )
+        if dense_cfg.distance != Distance.COSINE:
+            raise IndexConfigChangedError(
+                f"Collection '{self.collection}' dense distance is {dense_cfg.distance}, "
+                f"expected cosine. Recreate the collection and re-index documents."
+            )
+
+        sparse_cfg = (info.config.params.sparse_vectors or {}).get("sparse")
+        current = getattr(sparse_cfg, "modifier", None)
+        expected = Modifier.IDF if settings.sparse_idf_modifier else None
+        if current != expected:
+            raise IndexConfigChangedError(
+                f"Collection '{self.collection}' sparse modifier is {current}, "
+                f"but config expects {expected}. Recreate the collection and "
+                f"re-index documents, or sparse (BM25) scoring will be wrong."
+            )
 
     # ------------------------------------------------------------------
-    # Upsert
+    # Run-scoped upsert / count / delete
     # ------------------------------------------------------------------
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type((ConnectionError, TimeoutError, Exception)),
-        reraise=True,
-    )
-    def upsert_chunks(
+    def upsert_run_chunks(
         self,
+        *,
+        doc_id: str,
+        run_id: str,
         chunks: list[dict],
         dense_vectors: list[list[float]],
-        sparse_vectors: list[tuple[list[int], list[float]]],
+        sparse_vectors: list[SparseVector],
+        source_sha256: str,
+        index_fingerprint: str,
+        batch_size: int = 100,
     ) -> None:
+        """Insert chunk points for one indexing run.
+
+        Point IDs are deterministic per (doc_id, run_id, chunk_index); payloads
+        carry the required fields plus run provenance (run_id, source hash,
+        index fingerprint, OCR flag). Input vectors are validated BEFORE any
+        point is written: a partial upsert of malformed vectors is worse than
+        a failed run.
         """
-        Insert or update chunk points in Qdrant.
-        
-        Each chunk dict must have: doc_id, doc_title, chunk_index,
-        page_from, page_to, section, text, char_start, char_end.
-        """
+        if not (len(chunks) == len(dense_vectors) == len(sparse_vectors)):
+            raise EmbeddingOutputInvalidError(
+                f"Upsert input counts differ: {len(chunks)} chunks, "
+                f"{len(dense_vectors)} dense vectors, "
+                f"{len(sparse_vectors)} sparse vectors"
+            )
+        for position, (dense, sparse) in enumerate(zip(dense_vectors, sparse_vectors)):
+            _validate_dense_vector(dense, f"chunk {position}")
+            _validate_sparse_vector(sparse, f"chunk {position}")
+
         points = []
-        for i, (chunk, dense, (sp_indices, sp_values)) in enumerate(
-            zip(chunks, dense_vectors, sparse_vectors)
-        ):
-            point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{chunk['doc_id']}:{chunk['chunk_index']}"))
+        for chunk, dense, sparse in zip(chunks, dense_vectors, sparse_vectors):
             points.append(
                 PointStruct(
-                    id=point_id,
-                    vector={
-                        "dense": dense,
-                        "sparse": SparseVector(indices=sp_indices, values=sp_values),
-                    },
+                    id=point_id_for(doc_id, run_id, chunk["chunk_index"]),
+                    vector={"dense": dense, "sparse": sparse},
                     payload={
-                        "doc_id": chunk["doc_id"],
+                        "doc_id": doc_id,
                         "doc_title": chunk["doc_title"],
                         "chunk_index": chunk["chunk_index"],
                         "page_from": chunk["page_from"],
@@ -121,69 +226,114 @@ class VectorStore:
                         "text": chunk["text"],
                         "char_start": chunk["char_start"],
                         "char_end": chunk["char_end"],
+                        "run_id": run_id,
+                        "source_sha256": source_sha256,
+                        "index_fingerprint": index_fingerprint,
+                        "ocr_used": bool(chunk.get("ocr_used", False)),
                     },
                 )
             )
 
-        # Upsert in batches to avoid memory issues
-        batch_size = 100
         for start in range(0, len(points), batch_size):
             batch = points[start : start + batch_size]
             self.client.upsert(collection_name=self.collection, points=batch)
 
-        logger.info(f"Upserted {len(points)} points for collection '{self.collection}'")
+        logger.info(
+            f"Upserted {len(points)} points for doc_id={doc_id} run_id={run_id} "
+            f"into '{self.collection}'"
+        )
+
+    def count_run_points(self, *, doc_id: str, run_id: str) -> int:
+        """Exact point count for one run — the publication precondition."""
+        result = self.client.count(
+            collection_name=self.collection,
+            count_filter=Filter(
+                must=[
+                    FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                    FieldCondition(key="run_id", match=MatchValue(value=run_id)),
+                ]
+            ),
+            exact=True,
+        )
+        return result.count
+
+    def delete_run(self, *, doc_id: str, run_id: str) -> None:
+        """Delete one run's points. The filter ALWAYS contains both doc_id and
+        run_id so a failed attempt can never touch a sibling run or a
+        neighboring document."""
+        self.client.delete(
+            collection_name=self.collection,
+            points_selector=Filter(
+                must=[
+                    FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                    FieldCondition(key="run_id", match=MatchValue(value=run_id)),
+                ]
+            ),
+        )
+        logger.info(f"Deleted points for doc_id={doc_id} run_id={run_id}")
 
     # ------------------------------------------------------------------
     # Hybrid search
     # ------------------------------------------------------------------
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type((ConnectionError, TimeoutError, Exception)),
-        reraise=True,
-    )
     def hybrid_search(
         self,
         doc_id: str,
+        run_id: str,
         dense_query: list[float],
         sparse_query: SparseVector,
         limit: Optional[int] = None,
-    ) -> tuple[list[dict], int, int]:
+    ) -> list[dict]:
         """
-        Perform hybrid search (dense + sparse with RRF fusion) for a document.
-        
-        Returns:
-            - list of payload dicts (candidates after fusion)
-            - dense_limit used
-            - sparse_limit used
+        Perform hybrid search (dense + sparse with RRF fusion) for one accepted run.
+
+        Returns the list of candidate payload dicts after fusion, in fused
+        score order (capped at `limit`). Both doc_id and run_id filters are
+        mandatory so a non-accepted run can never leak into answers. Query
+        vectors are validated before the Qdrant call. The Qdrant call itself
+        goes through the shared retry/deadline wrapper (real qdrant-client
+        transport failures retry; validation and client errors never do).
         """
+        _validate_dense_vector(dense_query, "query")
+        _validate_sparse_vector(sparse_query, "query")
+
         doc_filter = Filter(
-            must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
+            must=[
+                FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                FieldCondition(key="run_id", match=MatchValue(value=run_id)),
+            ]
         )
 
         dense_limit = settings.dense_search_limit
         sparse_limit = settings.sparse_search_limit
         fused_limit = limit or settings.reranker_top_k
 
-        result = self.client.query_points(
-            collection_name=self.collection,
-            prefetch=[
-                Prefetch(
-                    query=dense_query,
-                    using="dense",
-                    limit=dense_limit,
-                    filter=doc_filter,
-                ),
-                Prefetch(
-                    query=sparse_query,
-                    using="sparse",
-                    limit=sparse_limit,
-                    filter=doc_filter,
-                ),
-            ],
-            limit=fused_limit,
-            with_payload=True,
+        fusion = _resolve_fusion(settings.fusion_method)
+
+        policy = RetryPolicy.from_settings()
+        result = call_with_retry(
+            lambda: self.client.query_points(
+                collection_name=self.collection,
+                prefetch=[
+                    Prefetch(
+                        query=dense_query,
+                        using="dense",
+                        limit=dense_limit,
+                        filter=doc_filter,
+                    ),
+                    Prefetch(
+                        query=sparse_query,
+                        using="sparse",
+                        limit=sparse_limit,
+                        filter=doc_filter,
+                    ),
+                ],
+                limit=fused_limit,
+                with_payload=True,
+                query=FusionQuery(fusion=fusion),
+            ),
+            policy=policy,
+            deadline=_qdrant_stage_deadline(policy),
         )
 
         candidates = []
@@ -197,7 +347,77 @@ class VectorStore:
             f"dense_limit={dense_limit}, sparse_limit={sparse_limit}, "
             f"fused_results={len(candidates)}"
         )
-        return candidates, dense_limit, sparse_limit
+        return candidates
+
+    def branch_diagnostics(
+        self,
+        doc_id: str,
+        run_id: str,
+        dense_query: list[float],
+        sparse_query: SparseVector,
+    ) -> dict:
+        """
+        Run each search branch separately to report actual per-branch hits.
+
+        Qdrant's fused query does not expose branch-level results, so when
+        the client asks for diagnostics we issue one lightweight query per
+        branch (no payload, no vectors) and compute hits / overlap / top
+        scores. Only called on explicit debug requests.
+
+        Returns:
+            dense_hits, sparse_hits, overlap,
+            dense_top_score, sparse_top_score,
+            dense_chunk_ids, sparse_chunk_ids (chunk_index per hit, score order;
+            hits whose payload lacks an integer chunk_index are counted but
+            skipped from the ID lists)
+
+        Note: filtered branches return every filtered candidate with no score
+        floor (verified on Qdrant 1.12.1), so counts include zero-score
+        candidates; the top scores carry the relevance signal.
+        """
+        doc_filter = Filter(
+            must=[
+                FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                FieldCondition(key="run_id", match=MatchValue(value=run_id)),
+            ]
+        )
+
+        policy = RetryPolicy.from_settings()
+
+        def _branch(query, using: str) -> list:
+            res = call_with_retry(
+                lambda: self.client.query_points(
+                    collection_name=self.collection,
+                    query=query,
+                    using=using,
+                    limit=settings.dense_search_limit if using == "dense" else settings.sparse_search_limit,
+                    query_filter=doc_filter,
+                    with_payload=["chunk_index"],
+                    with_vectors=False,
+                ),
+                policy=policy,
+                deadline=_qdrant_stage_deadline(policy),
+            )
+            return [
+                (p.id, p.score, (p.payload or {}).get("chunk_index"))
+                for p in res.points
+            ]
+
+        dense = _branch(dense_query, "dense")
+        sparse = _branch(sparse_query, "sparse")
+
+        dense_ids = {i for i, _, _ in dense}
+        sparse_ids = {i for i, _, _ in sparse}
+
+        return {
+            "dense_hits": len(dense),
+            "sparse_hits": len(sparse),
+            "overlap": len(dense_ids & sparse_ids),
+            "dense_top_score": float(dense[0][1]) if dense else None,
+            "sparse_top_score": float(sparse[0][1]) if sparse else None,
+            "dense_chunk_ids": [ci for _, _, ci in dense if isinstance(ci, int)],
+            "sparse_chunk_ids": [ci for _, _, ci in sparse if isinstance(ci, int)],
+        }
 
     # ------------------------------------------------------------------
     # Document listing
