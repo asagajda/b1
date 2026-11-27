@@ -187,10 +187,11 @@ def _backoff_delay(attempt: int, policy: RetryPolicy, uniform) -> float:
 
 
 def call_with_retry(
-    fn: Callable[[], T],
+    fn: Callable[..., T],
     *,
     policy: RetryPolicy,
     deadline: Deadline,
+    pass_remaining: bool = False,
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.monotonic,
     uniform: Callable[[float, float], float] = random.uniform,
@@ -198,6 +199,14 @@ def call_with_retry(
     """Run fn with bounded retries against transient failures.
 
     - At most policy.max_attempts invocations.
+    - The remaining budget is checked before EVERY invocation: once the
+      deadline has expired no new attempt starts (504), even if a sleep
+      landed exactly on the expiry instant.
+    - With ``pass_remaining=True`` the operation is invoked as
+      ``fn(remaining_seconds)`` so the caller can bound the attempt itself
+      (e.g. the provider client timeout) by what is left of the budget —
+      the wrapper cannot cancel synchronous work, so enforcement belongs
+      at the client/provider boundary.
     - Non-retryable failures propagate unchanged after the first attempt.
     - A valid Retry-After replaces the backoff delay, but only when it fits
       within the remaining deadline; otherwise the operation fails 504
@@ -209,8 +218,12 @@ def call_with_retry(
     attempt = 0
     while True:
         attempt += 1
+        remaining_before = deadline.remaining()
+        if remaining_before <= 0:
+            logger.warning("deadline exceeded before attempt=%d", attempt)
+            raise DeadlineExceededError()
         try:
-            return fn()
+            return fn(remaining_before) if pass_remaining else fn()
         except Exception as exc:
             retryable = is_retryable(exc)
             if not retryable:

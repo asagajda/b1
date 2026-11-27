@@ -98,12 +98,63 @@ def point_id_for(doc_id: str, run_id: str, chunk_index: int) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{doc_id}:{run_id}:{chunk_index}"))
 
 
+def _validate_collection_info(
+    info,
+    *,
+    collection: str,
+    embedding_dim: int,
+    sparse_idf_modifier: bool,
+) -> None:
+    """Validate dense/sparse configuration and required payload indexes.
+
+    Shared by startup initialization and the read-only readiness probe, so
+    both enforce exactly the same compatibility contract.
+    """
+    dense_cfg = (info.config.params.vectors or {}).get("dense")
+    if dense_cfg is None or dense_cfg.size != embedding_dim:
+        actual = None if dense_cfg is None else dense_cfg.size
+        raise IndexConfigChangedError(
+            f"Collection '{collection}' dense dimension is {actual}, "
+            f"but EMBEDDING_DIM={embedding_dim}. Recreate the collection "
+            f"and re-index documents (never delete developer volumes without approval)."
+        )
+    if dense_cfg.distance != Distance.COSINE:
+        raise IndexConfigChangedError(
+            f"Collection '{collection}' dense distance is {dense_cfg.distance}, "
+            f"expected cosine. Recreate the collection and re-index documents."
+        )
+
+    sparse_cfg = (info.config.params.sparse_vectors or {}).get("sparse")
+    current = getattr(sparse_cfg, "modifier", None)
+    expected = Modifier.IDF if sparse_idf_modifier else None
+    if current != expected:
+        raise IndexConfigChangedError(
+            f"Collection '{collection}' sparse modifier is {current}, "
+            f"but config expects {expected}. Recreate the collection and "
+            f"re-index documents, or sparse (BM25) scoring will be wrong."
+        )
+
+    schema = info.payload_schema or {}
+    missing = [field for field in _PAYLOAD_INDEXES if field not in schema]
+    if missing:
+        raise IndexConfigChangedError(
+            f"Collection '{collection}' is missing required payload indexes: "
+            f"{', '.join(missing)}. Recreate the collection and re-index documents."
+        )
+
+
 class VectorStore:
     """Manages Qdrant collection and operations for document fragments."""
 
-    def __init__(self, url: str | None = None, collection: str | None = None):
+    def __init__(
+        self,
+        url: str | None = None,
+        collection: str | None = None,
+        timeout: float | None = None,
+    ):
         self.client = QdrantClient(
-            url=url or settings.qdrant_url, timeout=settings.qdrant_timeout_seconds
+            url=url or settings.qdrant_url,
+            timeout=timeout if timeout is not None else settings.qdrant_timeout_seconds,
         )
         self.collection = collection or settings.qdrant_collection
 
@@ -188,30 +239,39 @@ class VectorStore:
         info = self._call(
             lambda: self.client.get_collection(self.collection), deadline=deadline
         )
+        _validate_collection_info(
+            info,
+            collection=self.collection,
+            embedding_dim=settings.embedding_dim,
+            sparse_idf_modifier=settings.sparse_idf_modifier,
+        )
 
-        dense_cfg = (info.config.params.vectors or {}).get("dense")
-        if dense_cfg is None or dense_cfg.size != settings.embedding_dim:
-            actual = None if dense_cfg is None else dense_cfg.size
-            raise IndexConfigChangedError(
-                f"Collection '{self.collection}' dense dimension is {actual}, "
-                f"but EMBEDDING_DIM={settings.embedding_dim}. Recreate the collection "
-                f"and re-index documents (never delete developer volumes without approval)."
-            )
-        if dense_cfg.distance != Distance.COSINE:
-            raise IndexConfigChangedError(
-                f"Collection '{self.collection}' dense distance is {dense_cfg.distance}, "
-                f"expected cosine. Recreate the collection and re-index documents."
-            )
+    def check_index_compatibility(
+        self,
+        *,
+        embedding_dim: int | None = None,
+        sparse_idf_modifier: bool | None = None,
+    ) -> None:
+        """Read-only readiness probe: the configured collection must exist with
+        compatible dense/sparse configuration and the required payload indexes.
 
-        sparse_cfg = (info.config.params.sparse_vectors or {}).get("sparse")
-        current = getattr(sparse_cfg, "modifier", None)
-        expected = Modifier.IDF if settings.sparse_idf_modifier else None
-        if current != expected:
-            raise IndexConfigChangedError(
-                f"Collection '{self.collection}' sparse modifier is {current}, "
-                f"but config expects {expected}. Recreate the collection and "
-                f"re-index documents, or sparse (BM25) scoring will be wrong."
-            )
+        Never creates or mutates anything — initialization belongs to startup.
+        A missing collection surfaces as the client's 404; an incompatible one
+        as IndexConfigChangedError; both fail readiness closed.
+        """
+        info = self._call(lambda: self.client.get_collection(self.collection))
+        _validate_collection_info(
+            info,
+            collection=self.collection,
+            embedding_dim=(
+                settings.embedding_dim if embedding_dim is None else embedding_dim
+            ),
+            sparse_idf_modifier=(
+                settings.sparse_idf_modifier
+                if sparse_idf_modifier is None
+                else sparse_idf_modifier
+            ),
+        )
 
     # ------------------------------------------------------------------
     # Run-scoped upsert / count / delete

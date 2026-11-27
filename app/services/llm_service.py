@@ -56,15 +56,19 @@ def _build_context(chunks: list[dict]) -> str:
     return "\n".join(parts)
 
 
-def build_chat_model(cfg: Settings) -> BaseChatModel:
+def build_chat_model(cfg: Settings, *, request_timeout: float | None = None) -> BaseChatModel:
     """Construct the chat model for the configured provider.
 
     Both adapters expose the same with_structured_output(AnswerDraft)
     contract. SDK-level retries are disabled/absent everywhere — the shared
-    reliability wrapper owns retry policy. The API key is passed as a raw
-    value only into the client constructor; it is never logged. Provider
-    packages import lazily so this module loads without them.
+    reliability wrapper owns retry policy. ``request_timeout`` bounds THIS
+    attempt's client timeout (the caller passes
+    ``min(configured, remaining_budget)``); it defaults to the configured
+    per-attempt timeout. The API key is passed as a raw value only into the
+    client constructor; it is never logged. Provider packages import lazily
+    so this module loads without them.
     """
+    timeout = cfg.llm_request_timeout_seconds if request_timeout is None else request_timeout
     if cfg.llm_provider == "openai-compatible":
         from langchain_openai import ChatOpenAI
 
@@ -79,7 +83,7 @@ def build_chat_model(cfg: Settings) -> BaseChatModel:
             api_key=cfg.llm_api_key.get_secret_value(),
             temperature=cfg.llm_temperature,
             max_tokens=cfg.llm_max_tokens,
-            request_timeout=cfg.llm_request_timeout_seconds,
+            request_timeout=timeout,
             max_retries=0,  # SDK default is 2; the shared wrapper owns retries
         )
 
@@ -98,7 +102,7 @@ def build_chat_model(cfg: Settings) -> BaseChatModel:
         num_predict=cfg.llm_max_tokens,
         num_ctx=cfg.llm_num_ctx,
         # Per-attempt client timeout; the ollama client has no retry loop.
-        sync_client_kwargs={"timeout": cfg.llm_request_timeout_seconds},
+        sync_client_kwargs={"timeout": timeout},
     )
 
 
@@ -107,13 +111,16 @@ class LLMService:
 
     ``chat_model`` is the test seam: any object whose
     ``with_structured_output(AnswerDraft)`` returns a runnable with
-    ``invoke(messages)``. The default builds the configured provider via
-    build_chat_model, lazily, so importing this module never requires the
-    provider stack.
+    ``invoke(messages)``. ``model_factory`` is the timeout-observing seam:
+    a callable ``(attempt_timeout_seconds) -> structured runnable``. The
+    production default builds a fresh provider client per attempt via
+    build_chat_model with the attempt timeout bounded by the remaining QA
+    budget, so a retry late in the budget cannot launch a full-length call.
     """
 
-    def __init__(self, chat_model=None):
+    def __init__(self, chat_model=None, model_factory=None):
         self._llm = chat_model
+        self._factory = model_factory
         self._structured = None
 
     @property
@@ -129,14 +136,30 @@ class LLMService:
             self._structured = self.llm.with_structured_output(AnswerDraft)
         return self._structured
 
-    def generate_draft(self, question: str, chunks: list[dict]) -> AnswerDraft:
+    def _structured_for_attempt(self, attempt_timeout: float):
+        """The structured runnable for one attempt, timeout-bounded."""
+        if self._factory is not None:
+            return self._factory(attempt_timeout)
+        if self._llm is not None:
+            # Injected deterministic double: the fake owns its behavior.
+            return self.structured
+        return build_chat_model(
+            settings, request_timeout=attempt_timeout
+        ).with_structured_output(AnswerDraft)
+
+    def generate_draft(
+        self, question: str, chunks: list[dict], *, deadline: Deadline | None = None
+    ) -> AnswerDraft:
         """One structured generation call for the current question.
 
         Exactly two messages (system contract + context/question) — no
         conversation history. Transient provider failures (transport errors,
         selected 408/429/5xx) retry through the shared wrapper with a bounded
-        attempt count and the outer QA deadline; exhausted availability is a
-        503, an unmeetable wait a 504. OutputParserException, a None result,
+        attempt count and the outer QA deadline (a shared deadline may be
+        injected so generation/verification/repair draw one budget); each
+        attempt's provider timeout is min(configured, remaining budget), so
+        no attempt outlives the deadline. Exhausted availability is a 503,
+        an unmeetable wait a 504. OutputParserException, a None result,
         or a result that fails AnswerDraft validation all raise
         LLMOutputInvalidError after exactly one call — deterministic output
         failures are never retried. Non-retryable provider errors (401/403/
@@ -151,12 +174,20 @@ class LLMService:
                 )
             ),
         ]
+        qa_deadline = deadline if deadline is not None else Deadline(
+            settings.qa_deadline_seconds
+        )
+
+        def _attempt(remaining: float):
+            attempt_timeout = min(settings.llm_request_timeout_seconds, remaining)
+            return self._structured_for_attempt(attempt_timeout).invoke(messages)
 
         try:
             result = call_with_retry(
-                lambda: self.structured.invoke(messages),
+                _attempt,
                 policy=RetryPolicy.from_settings(),
-                deadline=Deadline(settings.qa_deadline_seconds),
+                deadline=qa_deadline,
+                pass_remaining=True,
             )
         except OutputParserException as exc:
             logger.warning(

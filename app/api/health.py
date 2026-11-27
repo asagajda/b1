@@ -78,18 +78,29 @@ def _default_http_get(url: str, timeout: float):
     return httpx.get(url, timeout=timeout)
 
 
-def default_readiness_checks(cfg=None, *, http_get: Callable | None = None) -> dict:
+def default_readiness_checks(
+    cfg=None, *, http_get: Callable | None = None, vector_store_factory: Callable | None = None
+) -> dict:
     """The production check set: Redis/Qdrant/model metadata/LLM metadata.
 
-    The LLM probe is metadata-only: Ollama's /api/tags (never generation),
-    or a configuration-presence check for openai-compatible providers —
-    hosted endpoints are never called by health checks. ``http_get`` is the
-    test seam for the Ollama probe.
+    The Qdrant check is a read-only compatibility probe of the CONFIGURED
+    collection (dense/sparse config + payload indexes): a reachable but
+    missing or incompatible index is not ready. It never creates or mutates
+    a collection — initialization belongs to startup. The LLM probe is
+    metadata-only: Ollama's /api/tags (never generation), or a
+    configuration-presence check for openai-compatible providers — hosted
+    endpoints are never called by health checks. ``http_get`` is the test
+    seam for the Ollama probe, ``vector_store_factory`` the seam for the
+    Qdrant probe.
     """
     if cfg is None:
         from app.config import settings as cfg
     if http_get is None:
         http_get = _default_http_get
+    if vector_store_factory is None:
+        from app.services.vector_store import VectorStore
+
+        vector_store_factory = VectorStore
 
     def check_redis() -> None:
         import redis
@@ -105,13 +116,15 @@ def default_readiness_checks(cfg=None, *, http_get: Callable | None = None) -> d
             client.close()
 
     def check_qdrant() -> None:
-        from qdrant_client import QdrantClient
-
-        client = QdrantClient(
+        store = vector_store_factory(
             url=cfg.qdrant_url,
+            collection=cfg.qdrant_collection,
             timeout=min(PER_CHECK_TIMEOUT_SECONDS, cfg.qdrant_timeout_seconds),
         )
-        client.get_collections()
+        store.check_index_compatibility(
+            embedding_dim=cfg.embedding_dim,
+            sparse_idf_modifier=cfg.sparse_idf_modifier,
+        )
 
     def check_models() -> None:
         from app.services.reranker import reranker

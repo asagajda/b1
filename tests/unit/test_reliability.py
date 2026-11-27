@@ -397,6 +397,90 @@ def test_wrapper_logs_metadata_only_not_exception_messages(caplog):
 
 
 # ---------------------------------------------------------------------------
+# The deadline bounds attempt execution, not only sleeps
+# ---------------------------------------------------------------------------
+
+
+def test_no_new_attempt_starts_once_the_deadline_has_expired():
+    clock = FakeClock()
+    calls = []
+
+    def fn():
+        calls.append(1)
+        if len(calls) == 1:
+            # Exact binary fractions: the attempt consumes 9.5s of the 10s
+            # budget and the server's Retry-After consumes the rest exactly.
+            clock.t += 9.5
+            raise _unexpected_response(503, headers={"Retry-After": "0.5"})
+        return "ok"
+
+    with pytest.raises(DeadlineExceededError):
+        call_with_retry(
+            fn,
+            policy=POLICY,
+            deadline=Deadline(10.0, now=clock.now),
+            sleep=clock.sleep,
+            now=clock.now,
+        )
+    assert len(calls) == 1, "no attempt may start after the deadline expired"
+
+
+def test_expired_deadline_fails_504_before_the_first_attempt():
+    clock = FakeClock()
+    deadline = Deadline(5.0, now=clock.now)
+    clock.t += 5.0  # the budget expires before any attempt
+    calls = []
+
+    def fn():
+        calls.append(1)
+        return "ok"
+
+    with pytest.raises(DeadlineExceededError):
+        call_with_retry(
+            fn,
+            policy=POLICY,
+            deadline=deadline,
+            sleep=clock.sleep,
+            now=clock.now,
+        )
+    assert calls == []
+
+
+def test_attempts_exhausted_with_time_remaining_maps_to_503_not_504():
+    def fn():
+        raise httpx.ConnectTimeout("t")
+
+    with pytest.raises(ServiceUnavailableError):
+        run(fn, deadline_seconds=60.0)
+
+
+def test_retry_after_cannot_consume_budget_then_launch_a_full_duration_attempt():
+    clock = FakeClock()
+    seen_remaining = []
+
+    def fn(remaining: float):
+        seen_remaining.append(remaining)
+        if len(seen_remaining) == 1:
+            clock.t += 0.1
+            raise _unexpected_response(503, headers={"Retry-After": "9.8"})
+        return "ok"
+
+    result = call_with_retry(
+        fn,
+        policy=POLICY,
+        deadline=Deadline(10.0, now=clock.now),
+        sleep=clock.sleep,
+        now=clock.now,
+        pass_remaining=True,
+    )
+    assert result == "ok"
+    assert seen_remaining[0] == 10.0
+    # The 9.8s server hint was honored, so the next attempt may only use the
+    # ~0.1s that is left — never the full configured attempt timeout.
+    assert seen_remaining[1] == pytest.approx(0.1, abs=1e-9)
+
+
+# ---------------------------------------------------------------------------
 # VectorStore uses the shared wrapper (regression: tenacity caught only
 # builtin ConnectionError/TimeoutError, never qdrant's ResponseHandlingException)
 # ---------------------------------------------------------------------------

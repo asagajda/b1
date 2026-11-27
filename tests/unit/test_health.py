@@ -222,3 +222,61 @@ def test_readiness_output_never_contains_api_key():
     # The openai-compatible llm component reports key-configured without
     # any hosted network call; infra components fail closed in this env.
     assert response.json()["components"]["llm"] == {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Qdrant readiness: read-only index compatibility probe
+# ---------------------------------------------------------------------------
+
+
+def test_qdrant_check_probes_index_compatibility_read_only():
+    calls = []
+
+    class FakeStore:
+        def __init__(self, url, collection, timeout):
+            calls.append(("init", url, collection, timeout))
+
+        def ensure_collection(self):
+            raise AssertionError("readiness must never create or mutate")
+
+        def check_index_compatibility(self, **kwargs):
+            calls.append(("probe", kwargs))
+
+    checks = default_readiness_checks(_cfg(), vector_store_factory=FakeStore)
+    checks["qdrant"]()  # compatible -> no raise
+
+    assert calls[0][0] == "init"
+    assert calls[1] == (
+        "probe",
+        {"embedding_dim": 768, "sparse_idf_modifier": True},
+    )
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        # Missing collection (Qdrant answers 404)
+        Exception("UnexpectedResponse: 404"),
+        # Incompatible dense/sparse configuration
+        Exception("IndexConfigChangedError: dimension"),
+        # Missing payload index
+        Exception("IndexConfigChangedError: payload index"),
+        # Unreachable Qdrant
+        Exception("ResponseHandlingException: connect"),
+    ],
+    ids=["missing_collection", "incompatible_vectors", "missing_payload_index", "unreachable"],
+)
+def test_qdrant_component_fails_closed(failure):
+    class FakeStore:
+        def __init__(self, url, collection, timeout):
+            pass
+
+        def check_index_compatibility(self, **kwargs):
+            raise failure
+
+    checks = default_readiness_checks(_cfg(), vector_store_factory=FakeStore)
+    ok, components = build_readiness_checker({"qdrant": checks["qdrant"]})()
+
+    assert ok is False
+    assert components["qdrant"]["ok"] is False
+    assert components["qdrant"]["detail"]  # type name only, never a message

@@ -446,3 +446,68 @@ def test_malformed_output_is_never_retried():
     with pytest.raises(LLMOutputInvalidError):
         service.generate_draft(QUESTION, _context())
     assert fake.calls == 1  # deterministic output failure: exactly one call
+
+
+# === Remaining-budget propagation to the provider attempt timeout ===
+
+
+class _FakeClock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def now(self):
+        return self.t
+
+
+def test_attempt_timeout_is_min_of_configured_and_remaining_budget():
+    import httpx
+
+    from app.services.reliability import Deadline
+
+    draft = AnswerDraft(found=False, claims=[])
+    timeouts = []
+    clock = _FakeClock()
+
+    def factory(timeout: float):
+        timeouts.append(timeout)
+        if len(timeouts) == 1:
+            clock.t += 25.0  # the first attempt burns most of the budget
+            return FakeStructuredChat(exc=httpx.ConnectTimeout("t"))
+        return FakeStructuredChat(result=draft)
+
+    service = LLMService(model_factory=factory)
+    out = service.generate_draft(QUESTION, _context(), deadline=Deadline(30.0, now=clock.now))
+
+    assert out is draft
+    assert timeouts[0] == min(settings.llm_request_timeout_seconds, 30.0)
+    # The second attempt may only use what is left of the budget.
+    assert timeouts[1] == pytest.approx(5.0)
+
+
+def test_default_path_builds_provider_with_remaining_bounded_timeout(monkeypatch):
+    import app.services.llm_service as module
+
+    draft = AnswerDraft(found=False, claims=[])
+    seen_timeouts = []
+
+    def spy_build(cfg, *, request_timeout=None):
+        seen_timeouts.append(request_timeout)
+        return FakeStructuredChat(result=draft)
+
+    monkeypatch.setattr(module, "build_chat_model", spy_build)
+    service = LLMService()  # no injected model: production construction path
+
+    service.generate_draft(QUESTION, _context())
+
+    expected = min(settings.llm_request_timeout_seconds, settings.qa_deadline_seconds)
+    assert seen_timeouts == [expected]
+
+
+def test_build_chat_model_applies_the_attempt_timeout_to_the_provider():
+    import app.services.llm_service as module
+
+    model = module.build_chat_model(settings, request_timeout=12.5)
+    if settings.llm_provider == "openai-compatible":
+        assert model.request_timeout == 12.5
+    else:
+        assert model.sync_client_kwargs["timeout"] == 12.5
