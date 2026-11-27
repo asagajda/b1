@@ -167,8 +167,18 @@ def test_positive_limit_bounds():
 # === Config drift: Settings / .env.example / Compose stay in sync ===
 
 # Keys consumed directly by libraries (fastembed reads FASTEMBED_CACHE_PATH
-# from the environment), not by Settings — the explicit, reviewed allowlist.
-EXTRA_ENV_KEYS = {"FASTEMBED_CACHE_PATH"}
+# from the environment), plus the deliberately preserved legacy
+# eval-generation block in .env.example ("unused by current code; preserved")
+# — the explicit, reviewed allowlist. Any OTHER unowned key fails the guard.
+EXTRA_ENV_KEYS = {
+    "FASTEMBED_CACHE_PATH",
+    "EVAL_GENERATION_MODEL",
+    "EVAL_GENERATION_BASE_URL",
+    "EVAL_GENERATION_API_KEY",
+    "EVAL_JUDGE_MODEL",
+    "EVAL_JUDGE_BASE_URL",
+    "EVAL_NUM_QUESTIONS",
+}
 
 
 def test_every_env_example_key_is_a_settings_alias_or_allowlisted():
