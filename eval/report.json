@@ -1,22 +1,72 @@
 {
-  "created_at": "2026-11-27T00:15:02.047304+00:00",
-  "code_revision": "bfc25f9d95a2a301fe24c5c401a2f7878b80ca7b",
-  "dirty_tree": true,
+  "command": "qa",
+  "created_at": "2026-11-27T11:47:08.648938+00:00",
+  "code_revision": "d6e87968066ae56bbee1b1e044a9314832c4b1ba",
+  "source_tree": "512f483ee6143726cd0fbd85e43e1b58c504cbcd",
+  "source_content_sha256": "d36dc972d1b958d880e5a94b7672ca44b45f9deebe7471d25233e433cc3978b5",
+  "dirty_tree": false,
+  "release": true,
   "dataset_path": "/eval/dataset.jsonl",
-  "dataset_sha256": "d900e30cb27f3ba3c8004563a6a24708f2141ab518bbe19010b949237a43ae0c",
+  "dataset_sha256": "a326f4709f78477f30f44a0704d81fb74a9d9c9f9ad16537a0f89ec7e04ec715",
   "models": {
     "embedding": "intfloat/multilingual-e5-base",
+    "embedding_revision": "",
     "sparse": "Qdrant/bm25",
     "reranker": "BAAI/bge-reranker-v2-m3",
+    "reranker_revision": "",
     "llm": "qwen2.5:7b"
   },
-  "index_fingerprint": "003d7e827a5bd20d12818a94ff7f18abeb1c965cd02f7d64fe8974b29dc4a533",
+  "fixtures": {
+    "wb-rer": {
+      "path": "/fixtures/wb.pdf",
+      "sha256": "e1a884d5f20a53b24ccd3da0ac34beb8812d284c0761e331296a35959ac388b2"
+    },
+    "contract-a": {
+      "path": "/output/fixtures/contract-a.pdf",
+      "sha256": "5c55c77d5f3de5dc5fbd25448a4561f4025a4af48e26470c7a6be475e60d08d1"
+    },
+    "contract-b": {
+      "path": "/output/fixtures/contract-b.pdf",
+      "sha256": "795aafa188a5f9c03b41e0729e8c3d25aaf6da58a1f3f9986fd9df8abab42a08"
+    },
+    "contract-c": {
+      "path": "/output/fixtures/contract-c.pdf",
+      "sha256": "16b9d9c78ce2bd313d33ec5a00ba4eff88ddc6ede26bb9e00a4c515ab5a8c387"
+    }
+  },
+  "documents": {
+    "wb-rer": {
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "accepted_run_id": "b0c0b712-0369-4c30-a82d-2bc224f933d7",
+      "index_fingerprint": "307b3034650d6caa59b1af81589d01c5aac55c41d6e1bf5fc3b870faec088bc7",
+      "source_sha256": "e1a884d5f20a53b24ccd3da0ac34beb8812d284c0761e331296a35959ac388b2"
+    },
+    "contract-a": {
+      "doc_id": "06dd7ff5-ad2c-496f-bc4e-c9558a564d6f",
+      "accepted_run_id": "d85e62a4-e345-4d28-a246-c5cdb41f0dad",
+      "index_fingerprint": "307b3034650d6caa59b1af81589d01c5aac55c41d6e1bf5fc3b870faec088bc7",
+      "source_sha256": "5c55c77d5f3de5dc5fbd25448a4561f4025a4af48e26470c7a6be475e60d08d1"
+    },
+    "contract-b": {
+      "doc_id": "9c7557f2-364d-47e6-84bc-50c1f405832b",
+      "accepted_run_id": "5c120649-eb9a-4b10-9e44-badf0a654eb4",
+      "index_fingerprint": "307b3034650d6caa59b1af81589d01c5aac55c41d6e1bf5fc3b870faec088bc7",
+      "source_sha256": "795aafa188a5f9c03b41e0729e8c3d25aaf6da58a1f3f9986fd9df8abab42a08"
+    },
+    "contract-c": {
+      "doc_id": "847778ab-b10c-400d-a1cc-a1f3de9d5676",
+      "accepted_run_id": "f6e96437-79de-41e8-b33c-17be033cd482",
+      "index_fingerprint": "307b3034650d6caa59b1af81589d01c5aac55c41d6e1bf5fc3b870faec088bc7",
+      "source_sha256": "16b9d9c78ce2bd313d33ec5a00ba4eff88ddc6ede26bb9e00a4c515ab5a8c387"
+    }
+  },
+  "index_fingerprint": "307b3034650d6caa59b1af81589d01c5aac55c41d6e1bf5fc3b870faec088bc7",
   "settings": {
     "fusion_method": "rrf",
     "dense_search_limit": 50,
     "sparse_search_limit": 50,
     "reranker_top_k": 30,
-    "reranker_output_k": 5,
+    "reranker_output_k": 10,
     "chunk_size": 1000,
     "chunk_overlap": 200,
     "llm_num_ctx": 8192,
@@ -24,865 +74,932 @@
     "context_safety_tokens": 256,
     "llm_provider": "ollama"
   },
+  "status": "failed",
+  "summary": {
+    "total": 26,
+    "passed": 19,
+    "failed": 2,
+    "errors": 5,
+    "latency_ms": {
+      "p50": 2294.5454599976074,
+      "p95": 19954.472851997707
+    }
+  },
+  "answerability": {
+    "tp": 13,
+    "fn": 1,
+    "fp": 0,
+    "tn": 7
+  },
+  "retrieval_recall": {},
+  "citation_coverage": {
+    "covered": 12,
+    "total": 14,
+    "ratio": 0.8571428571428571
+  },
   "semantic_review": "pending_manual_checklist",
-  "assembled_from": [
-    "report-retrieval.json",
-    "report-qa.json",
-    "report-smoke.json"
-  ],
-  "commands": {
-    "retrieval": {
-      "status": "failed",
-      "summary": {
-        "total": 20,
-        "passed": 19,
-        "failed": 1,
-        "errors": 0,
-        "latency_ms": {
-          "p50": 14105.036077002296,
-          "p95": 19252.974379996886
-        }
-      },
-      "retrieval_recall": {
-        "dense": 1.0,
-        "sparse": 1.0,
-        "fused": 1.0,
-        "reranked": 0.9411764705882353,
-        "context": 0.9411764705882353
-      },
-      "cases": [
+  "cases": [
+    {
+      "case_id": "wb-exact-gdp-2015",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "exact",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 24808.98831100785,
+      "recall": null,
+      "answer": "реальный ВВП России сократился на 3,7% в 2015 году",
+      "citations": [
         {
-          "case_id": "wb-exact-gdp-2015",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 216635.1448709902,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
+          "text": "2015  год стал началом сложной адаптации  российской экономики  к воздействию\nэкономических санкциями, введенных в июле 2014 года, и падению мировых цен на нефть в\nконце 2014 года. Такой двойной шок привел к резкому сокращению национального дохода,\nа также падению потребительского и инвестиционного спроса, в результате чего\nреальный ВВП России сократился на 3,7% в 2015 году. После непродолжительного ралли в\nначале 2015 года в августе произошло очередное падение мировых цен на нефть, в\nрезультате чего ожидаемое восстановление экономического роста было отложено.\nСохранение низких цен на нефть спровоцировало серьезную девальвацию рубля, но\nполитика гибкого валютного курса способствовала резкому сокращению импорт, а также\nпозволила  сохранить валютные  резервы  Банка  России  и  ограничить  негативное\nвоздействие низких цен на нефть на доходы бюджета. Вместе с тем это привело к\nповышению инфляции до двузначных величин, что подорвало покупательскую способность",
+          "page": 11,
+          "page_to": 11,
+          "section": "1. Последние тенденции экономического развития: поиск",
+          "chunk_index": 40,
+          "char_start": 27820,
+          "char_end": 28789,
+          "score": 0.9999079704284668
         },
         {
-          "case_id": "wb-exact-key-rate",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 14105.036077002296,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
+          "text": "Ожидаемое восстановление Российской экономики откладывается. В 2015 год в России\nначалась сложная адаптация экономики к шоку, обусловленному глубоким падением цен на\nнефть и экономическими санкциями, введенными в 2014 году. В результате непростого\nпроцесса адаптации к такому двойному шоку Российская экономика погрузилась в глубокую\nрецессию, пик которой пришелся на второй квартал 2015 года. После непродолжительного\nроста в перовой половине 2015 года в августе возобновилось падение цен на нефть, что\nотложило ожидаемое восстановление экономического роста, и реальный ВВП сократился на\n3,7% за год.\nАдаптация экономики в основном произошла через резкое падение доходов. Следствием\nадаптации к ухудшающейся внешнеэкономической конъюнктуре стало падение валового\nнационального дохода примерно на 10%, что привело к сокращению потребительского спроса\nи отрицательно сказалось на инвестициях. На фоне очередного снижения цен на нефть",
+          "page": 8,
+          "page_to": 8,
+          "section": "Резюме",
+          "chunk_index": 24,
+          "char_start": 16623,
+          "char_end": 17555,
+          "score": 0.9985785484313965
         },
         {
-          "case_id": "wb-exact-oil-2016",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "failed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 15728.3941610076,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": false,
-            "context": false
-          },
-          "failures": [
-            {
-              "kind": "gold_not_in_context",
-              "recall": {
-                "dense": true,
-                "sparse": true,
-                "fused": true,
-                "reranked": false,
-                "context": false
-              }
-            }
-          ]
+          "text": "девальвации      рубля      усилилось\nинфляционное давление и замедлился темп смягчения денежно-кредитной политики, что\nуглубило  спад  внутреннего  спроса. В  результате  рецессия  в  российской  экономике\nпродолжилась во втором полугодии 2015 года, при этом сокращение реального ВВП с учетом\nсезонности составило 0,6% в III квартале и 0,7%, согласно оценкам, в IV квартале. К концу 2015\nгода экономика России сокращалась шестой квартал подряд. Снижение реального ВВП\nнарастающим итогом составило 5% с июня 2014 года, при этом реальный ВВП опустился ниже\nуровня III квартала 2011 года.",
+          "page": 14,
+          "page_to": 14,
+          "section": "1.1.  Экономический рост: восстановление экономики откладывается",
+          "chunk_index": 53,
+          "char_start": 37093,
+          "char_end": 37679,
+          "score": 0.9980645775794983
         },
         {
-          "case_id": "wb-exact-ruble-2015",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 16877.16184000601,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "wb-name-team-lead",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 19252.974379996886,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "wb-paraphrase-consumption",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "paraphrase",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 15770.64179100853,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "wb-paraphrase-gni",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "paraphrase",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 16919.560042006196,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "wb-multipart-forecast",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "multipart",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 16272.435160004534,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "wb-multipart-oil-ruble",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "multipart",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 16864.660580991767,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "wb-conditional-pessimistic",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "conditional",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 16556.705173003138,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "wb-absent-agriculture",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "absent",
-          "status": "passed",
-          "expected_found": false,
-          "actual_found": null,
-          "latency_ms": 18596.912388005876,
-          "recall": null,
-          "failures": []
-        },
-        {
-          "case_id": "ca-exact-payment",
-          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 381.07272899651434,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "cb-exact-payment",
-          "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 310.44724899402354,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "ca-isolation-penalty",
-          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-          "kind": "isolation",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 392.9318279988365,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "cb-isolation-report",
-          "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
-          "kind": "isolation",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 334.24712500709575,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "ca-paraphrase-penalty",
-          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-          "kind": "paraphrase",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 413.23355298663955,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "ab-stateless-followup",
-          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-          "kind": "stateless",
-          "status": "passed",
-          "expected_found": false,
-          "actual_found": null,
-          "latency_ms": 401.54080600768793,
-          "recall": null,
-          "failures": []
-        },
-        {
-          "case_id": "cc-exact-survival",
-          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 271.1327440047171,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "cc-conditional-termination",
-          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
-          "kind": "conditional",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 280.9134299895959,
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": true,
-            "context": true
-          },
-          "failures": []
-        },
-        {
-          "case_id": "cc-absent-governing-law",
-          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
-          "kind": "absent",
-          "status": "passed",
-          "expected_found": false,
-          "actual_found": null,
-          "latency_ms": 257.08194899198133,
-          "recall": null,
-          "failures": []
+          "text": "этой задачи потребует более решительной бюджетной консолидации и фактически\nисключит возможность расходования значительных средств для осуществления мер\nстимулирования инвестиций или потребления. Все сценарии исходят  из  того, что\nбюджетная консолидация будет продолжаться до конца 2017 года, и, тем не менее, каждый\nсценарий прогнозирует значительный дефицит бюджета. Наконец, до президентских\nвыборов 2018 года не ожидается никаких серьезных структурных реформ, которые могли\nбы повысить потенциал роста российской экономики в среднесрочной перспективе.\nБазовый сценарий\nБазовый сценарий Всемирного банка предполагает, что в 2016 году реальный ВВП\nРоссии сократится на 1,9%, а в 2017 году сокращение сменится небольшим ростом в\nразмере 1,1% (Таблица  2-2). По сравнению с сентябрьским выпуском Доклада об\nэкономике России прогнозируемые темпы роста были снижены на 1,3 процентных пункта -\nв основном, вследствие пересмотра прогнозируемых цен на нефть в сторону понижения.",
+          "page": 46,
+          "page_to": 46,
+          "section": "2.1. Прогноз роста: изменение задач адаптации экономики",
+          "chunk_index": 211,
+          "char_start": 138800,
+          "char_end": 139774,
+          "score": 0.8393269777297974
         }
       ],
-      "failures": [
-        {
-          "case_id": "wb-exact-oil-2016",
-          "kind": "gold_not_in_context",
-          "recall": {
-            "dense": true,
-            "sparse": true,
-            "fused": true,
-            "reranked": false,
-            "context": false
-          }
-        }
-      ]
+      "citation_count": 4,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
     },
-    "qa": {
-      "status": "failed",
-      "summary": {
-        "total": 20,
-        "passed": 16,
-        "failed": 2,
-        "errors": 2,
-        "latency_ms": {
-          "p50": 13949.220626003807,
-          "p95": 18238.664631004212
-        }
-      },
-      "answerability": {
-        "tp": 14,
-        "fn": 1,
-        "fp": 0,
-        "tn": 3
-      },
-      "cases": [
+    {
+      "case_id": "wb-exact-key-rate",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "exact",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 19336.055593012134,
+      "recall": null,
+      "answer": "Банк России оставил ключевую процентную ставку неизменной на уровне 11% с августа 2015 года.",
+      "citations": [
         {
-          "case_id": "wb-exact-gdp-2015",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 17145.10154799791,
-          "recall": null,
-          "citations": 3,
-          "failures": []
+          "text": "года. На фоне принимаемых властями мер по снижению инфляционного давления темп\nсмягчения денежно-кредитной политики замедлился, при этом Банк России оставил ключевую\nпроцентную ставку неизменной на уровне 11% с августа 2015 года. Введенные в отношении\nРоссии экономические санкции были продлены, следствием чего стало ограничение доступа\nна мировые финансовые рынки, сокращение притока капитала и ухудшение деловых\nнастроений. В условиях высоких капитальных издержек и падения потребительского спроса у\nроссийских предприятий было мало стимулов для расширения производства, в результате\nчего валовое накопление капитала сократилось на 18,7% в 2015 году, при этом сокращение\nпродолжилось третий год подряд.",
+          "page": 13,
+          "page_to": 13,
+          "section": "1.1.  Экономический рост: восстановление экономики откладывается",
+          "chunk_index": 50,
+          "char_start": 34799,
+          "char_end": 35504,
+          "score": 0.9998711347579956
         },
         {
-          "case_id": "wb-exact-key-rate",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 17898.04509500391,
-          "recall": null,
-          "citations": 4,
-          "failures": []
+          "text": "национального дохода примерно на 10%, что привело к сокращению потребительского спроса\nи отрицательно сказалось на инвестициях. На фоне очередного снижения цен на нефть\nпродолжилось ослабление рубля, вследствие чего инфляция повысилась до двузначных\nвеличин. Быстрый рост инфляции сократил реальные зарплаты, пенсии и другие социальные\nтрансферты, следствием чего стало снижение потребления домохозяйств на 9,6%, — впервые\nза период после мирового финансового кризиса 2008 года. В результате усилий властей по\nснижению инфляции темп смягчения денежно-кредитной политики замедлился, и с августа\n2015 года Банк России оставил ключевую процентную ставку неизменной на уровне 11%. Между\nтем экономические санкции были продлены, что ограничивает доступ к мировым финансовым\nрынкам, препятствует притоку капитала и продолжает подрывает уверенность инвесторов. На\nфоне роста стоимости заемных средств и падения потребительского спроса у предприятий",
+          "page": 8,
+          "page_to": 8,
+          "section": "Резюме",
+          "chunk_index": 25,
+          "char_start": 17387,
+          "char_end": 18328,
+          "score": 0.9997013211250305
         },
         {
-          "case_id": "wb-exact-oil-2016",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 17262.562075004098,
-          "recall": null,
-          "citations": 4,
-          "failures": []
+          "text": "воздействие низких цен на нефть на доходы бюджета. Вместе с тем это привело к\nповышению инфляции до двузначных величин, что подорвало покупательскую способность\nдомохозяйств и вызвало стремительное падение потребления на фоне резкого снижения\nреальных  зарплат.  Сокращение  реальных  доходов,  наряду   с  ростом  цен  на\nпродовольствие, привело к значительному повышению уровня бедности в 2015 году. Ввиду\nусилий по сдерживанию инфляционного давления темп смягчения денежно-кредитной\nполитики замедлился, в результате чего Банк России оставил неизменной ключевую\nпроцентную  ставку  на  уровне  11%  с  августа  2015  года. Между тем,  действие\nэкономических санкций в отношении России было продлено, что ослабило экономическую\nуверенность и ограничило доступ российским предприятиям и банкам к мировым\nфинансовым рынкам. Ввиду отсутствия доступных кредитных ресурсов и падения\nпотребительского спроса инвестиции снижались третий год подряд. Несмотря на",
+          "page": 11,
+          "page_to": 11,
+          "section": "1. Последние тенденции экономического развития: поиск",
+          "chunk_index": 41,
+          "char_start": 28629,
+          "char_end": 29584,
+          "score": 0.998694121837616
         },
         {
-          "case_id": "wb-exact-ruble-2015",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 16445.47562999651,
-          "recall": null,
-          "citations": 1,
-          "failures": []
-        },
-        {
-          "case_id": "wb-name-team-lead",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 19207.150684000226,
-          "recall": null,
-          "citations": 1,
-          "failures": []
-        },
-        {
-          "case_id": "wb-paraphrase-consumption",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "paraphrase",
-          "status": "failed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 16685.207160000573,
-          "recall": null,
-          "citations": 3,
-          "failures": [
-            {
-              "kind": "required_fact_missing",
-              "facts": [
-                "9,6%"
-              ]
-            }
-          ]
-        },
-        {
-          "case_id": "wb-paraphrase-gni",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "paraphrase",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 18238.664631004212,
-          "recall": null,
-          "citations": 2,
-          "failures": []
-        },
-        {
-          "case_id": "wb-multipart-forecast",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "multipart",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 16397.311752007226,
-          "recall": null,
-          "citations": 3,
-          "failures": []
-        },
-        {
-          "case_id": "wb-multipart-oil-ruble",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "multipart",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 14556.999230000656,
-          "recall": null,
-          "citations": 2,
-          "failures": []
-        },
-        {
-          "case_id": "wb-conditional-pessimistic",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "conditional",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 13949.220626003807,
-          "recall": null,
-          "citations": 2,
-          "failures": []
-        },
-        {
-          "case_id": "wb-absent-agriculture",
-          "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-          "kind": "absent",
-          "status": "passed",
-          "expected_found": false,
-          "actual_found": false,
-          "latency_ms": 14679.435464000562,
-          "recall": null,
-          "citations": 0,
-          "failures": []
-        },
-        {
-          "case_id": "ca-exact-payment",
-          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 1436.6202550008893,
-          "recall": null,
-          "citations": 1,
-          "failures": []
-        },
-        {
-          "case_id": "cb-exact-payment",
-          "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 1465.250849010772,
-          "recall": null,
-          "citations": 1,
-          "failures": []
-        },
-        {
-          "case_id": "ca-isolation-penalty",
-          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-          "kind": "isolation",
-          "status": "error",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 2110.1193290087394,
-          "recall": null,
-          "failures": [
-            {
-              "kind": "api_error",
-              "error_type": "http_502",
-              "status_code": 502
-            }
-          ]
-        },
-        {
-          "case_id": "cb-isolation-report",
-          "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
-          "kind": "isolation",
-          "status": "error",
-          "expected_found": true,
-          "actual_found": null,
-          "latency_ms": 1346.335726993857,
-          "recall": null,
-          "failures": [
-            {
-              "kind": "api_error",
-              "error_type": "http_502",
-              "status_code": 502
-            }
-          ]
-        },
-        {
-          "case_id": "ca-paraphrase-penalty",
-          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-          "kind": "paraphrase",
-          "status": "failed",
-          "expected_found": true,
-          "actual_found": false,
-          "latency_ms": 652.202868994209,
-          "recall": null,
-          "citations": 0,
-          "failures": [
-            {
-              "kind": "found_mismatch",
-              "expected": true,
-              "actual": false
-            },
-            {
-              "kind": "required_fact_missing",
-              "facts": [
-                "0.1%",
-                "5%"
-              ]
-            }
-          ]
-        },
-        {
-          "case_id": "ab-stateless-followup",
-          "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-          "kind": "stateless",
-          "status": "passed",
-          "expected_found": false,
-          "actual_found": false,
-          "latency_ms": 541.0434799996438,
-          "recall": null,
-          "citations": 0,
-          "failures": []
-        },
-        {
-          "case_id": "cc-exact-survival",
-          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
-          "kind": "exact",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 1204.1477610036964,
-          "recall": null,
-          "citations": 1,
-          "failures": []
-        },
-        {
-          "case_id": "cc-conditional-termination",
-          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
-          "kind": "conditional",
-          "status": "passed",
-          "expected_found": true,
-          "actual_found": true,
-          "latency_ms": 1293.0143749981653,
-          "recall": null,
-          "citations": 1,
-          "failures": []
-        },
-        {
-          "case_id": "cc-absent-governing-law",
-          "doc_id": "0a7674c4-9edb-4274-9748-c11b9e531e7d",
-          "kind": "absent",
-          "status": "passed",
-          "expected_found": false,
-          "actual_found": false,
-          "latency_ms": 476.6419160005171,
-          "recall": null,
-          "citations": 0,
-          "failures": []
+          "text": "12\nпримерно на 10%. В первую очередь, это было обусловлено негативным влиянием ухудшения\nусловий внешней торговли. Сохранение низких цен на нефть привело к резкой девальвации\nрубля. Благодаря режиму свободно плавающего курса рубля, импорт быстро сократился, при\nэтом сокращение физических объемов импорта на 25,7% привело к росту чистого экспорта в\n2015 году (Рисунок 1-2). Вместе с тем девальвация рубля также повлекла за собой рост\nинфляции до  двузначного  уровня. Последовавшее  за этим снижение  покупательской\nспособности домохозяйств, обусловленное отставанием реальных зарплат и доходов от\nдинамики инфляции, привело к резкому падению потребления, которое оценивается в 7,5% в\n2015 году. Такого спада не отмечалось за период после мирового финансового кризиса 2008\nгода. На фоне принимаемых властями мер по снижению инфляционного давления темп\nсмягчения денежно-кредитной политики замедлился, при этом Банк России оставил ключевую",
+          "page": 12,
+          "page_to": 13,
+          "section": "1.1.  Экономический рост: восстановление экономики откладывается",
+          "chunk_index": 49,
+          "char_start": 34026,
+          "char_end": 34964,
+          "score": 0.6964550614356995
         }
       ],
+      "citation_count": 4,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "wb-exact-oil-2016",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "exact",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 18563.738238997757,
+      "recall": null,
+      "answer": "Согласно прогнозу Всемирного банка, в 2016 году средняя цена нефти составит 37 долларов США за баррель.",
+      "citations": [
+        {
+          "text": "Согласно прогнозу Всемирного банка, в 2016 году средняя цена нефти составит 37 долларов\nСША за баррель. Это означает, что мировая цена сырой нефти снизится по сравнению с\nпредыдущим годом на 27%. Постепенное повышение цен ожидается в течение 2017 года, когда с\nрынка будут вытеснены производители с высокой себестоимостью добычи нефти, что приведет к\nсокращению совокупного предложения, а продолжающееся оживление мировой экономики\nобеспечит укрепление спроса. Объем добычи в  странах, не являющихся членами ОПЕК,\nсократится в 2016 году на 0,6 млн баррелей в сутки; при этом в США прогнозируется сокращение\nдобычи на 0,7 млн баррелей в сутки. Добыча сланцевой нефти в США может сократиться,\nпоскольку существующие скважины уже выработаны, а низкие цены не позволяют осуществлять\nинвестиции в новые скважины. При том, что сланцевая индустрия оказалась более устойчивой к\nпадению цен благодаря более высокой эффективности и применению инновационных технологий,",
+          "page": 45,
+          "page_to": 45,
+          "section": "2.1. Прогноз роста: изменение задач адаптации экономики",
+          "chunk_index": 202,
+          "char_start": 132787,
+          "char_end": 133745,
+          "score": 0.9977715015411377
+        },
+        {
+          "text": "предыдущего выпуска Доклада об экономике России Всемирный банк пересмотрел свои\nпрогнозы, включая существенное понижение прогнозной цены нефти на 2016 год. Согласно\nтекущему базовому сценарию, средняя цена барреля нефти упадет до 37,0 долларов США\nв 2016 году, а затем повысится до 48,0 долларов США в 2017 году и 51,4 доллара США в\n2018 году.",
+          "page": 44,
+          "page_to": 44,
+          "section": "2.1. Прогноз роста: изменение задач адаптации экономики",
+          "chunk_index": 200,
+          "char_start": 132353,
+          "char_end": 132696,
+          "score": 0.9961894154548645
+        },
+        {
+          "text": "уже в 2016 году. Но, несмотря на то, что этот сценарий прогнозирует более быстрый рост\nцен на нефть, ожидаемая средняя цена барреля нефти в среднесрочной перспективе все\nравно составляет 50 долларов США в 2016 году, 53 доллара США в 2017 году и 55 долларов\nСША в 2018 году.",
+          "page": 46,
+          "page_to": 46,
+          "section": "2.1. Прогноз роста: изменение задач адаптации экономики",
+          "chunk_index": 208,
+          "char_start": 136959,
+          "char_end": 137232,
+          "score": 0.9960457682609558
+        },
+        {
+          "text": "45\nПоскольку на мировом рынке нефти сохраняется значительная волатильность, наши\nпрогнозы предусматривают пессимистический и оптимистический сценарии. И хотя\nэти альтернативные сценарии не являются равновероятными, поскольку для текущих\nпрогнозов цен на нефть особенно характерны понижательные риски, мы представляем оба\nсценария, чтобы дать сбалансированную картину возможных траекторий экономического\nроста. Пессимистический сценарий предусматривает более резкое падение средней цены\nнефти до 30 долларов США за баррель в 2016 году с последующим более медленным\nповышением до 40 долларов США за баррель в 2017 году и 45 долларов США за баррель в\n2018 году. Оптимистический сценарий предполагает ускоренное повышение цен на нефть\nуже в 2016 году. Но, несмотря на то, что этот сценарий прогнозирует более быстрый рост\nцен на нефть, ожидаемая средняя цена барреля нефти в среднесрочной перспективе все",
+          "page": 45,
+          "page_to": 46,
+          "section": "2.1. Прогноз роста: изменение задач адаптации экономики",
+          "chunk_index": 207,
+          "char_start": 136228,
+          "char_end": 137128,
+          "score": 0.9884474873542786
+        }
+      ],
+      "citation_count": 4,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "wb-exact-ruble-2015",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "exact",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 18219.726566021563,
+      "recall": null,
+      "answer": "В 2015 году рубль обесценился в среднем на 37,4% в номинальном выражении по отношению к доллару США",
+      "citations": [
+        {
+          "text": "рынкам, препятствует притоку капитала и продолжает подрывает уверенность инвесторов. На\nфоне роста стоимости заемных средств и падения потребительского спроса у предприятий\nотсутствовали стимулы для наращивания инвестиций, поэтому валовое накопление капитала\nсократилось на 18,7% в 2015 году, при этом сокращение продолжилось третий год подряд.\nДо настоящего времени ответные меры государственной политики способствовали\nадаптации российской экономики. Благодаря проводимой Банком России политике гибкого\nвалютного курса обменный курс рубля стал в большей степени отражать фундаментальные\nфакторы, что поддержало переход экономики к новым экономическим условиям. В 2015 году\nрубль обесценился в среднем на 37,4% в номинальном выражении по отношению к доллару\nСША, в то время как цены на нефть снизились на 47%. Между тем в результате девальвации\nреального эффективного курса рубля на 16,5% импорт сократился на 25,7%, что привело почти",
+          "page": 8,
+          "page_to": 8,
+          "section": "Резюме",
+          "chunk_index": 26,
+          "char_start": 18156,
+          "char_end": 19091,
+          "score": 0.9990691542625427
+        }
+      ],
+      "citation_count": 1,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "wb-name-team-lead",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "exact",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 19954.472851997707,
+      "recall": null,
+      "answer": "Руководителем группы экспертов, подготовивших доклад, была Биргит Ханзль, Главный экономист по России и Руководитель программы по макроэкономической и бюджетной политике.",
+      "citations": [
+        {
+          "text": "Настоящий доклад публикуется дважды в год экономистами Всемирного банка из Центра глобальной\nпрактики по макроэкономической и бюджетной политике. Доклад подготовлен группой экспертов\nво главе с Биргит Ханзль, Главным экономистом по России и Руководителем программы по\nмакроэкономической и бюджетной политике bhansl@worldbank.org) В состав группы вошли: Сергей\nУлатов (старший экономист), Ольга Емельянова (аналитик), Михаил Матыцин (консультант), Майкл\nЭдвардс (ведущий специалист по финансовому сектору), Катерина Левитанская (специалист по\nпроектам), Кристиан Айген-Цукки (старший экономист), Джон Бэффс (старший экономист) и Ирина\nРостовцева (ассистент). Биргит Ханзль совместно с Майклом Феррантино (ведущим экономистом)\nподготовила специальный  раздел, посвященный  конкурентоспособности  экспорта и прямым\nиностранным инвестициям на основе публикации Всемирного банка «Показатели экспорта и прямых\nиностранных инвестиций в российских регионах. Рецензентами выступили Эрик Ле Борн (ведущий",
+          "page": 2,
+          "page_to": 2,
+          "section": "",
+          "chunk_index": 1,
+          "char_start": 257,
+          "char_end": 1251,
+          "score": 0.9923068881034851
+        }
+      ],
+      "citation_count": 1,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "wb-paraphrase-consumption",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "paraphrase",
+      "status": "failed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 18519.82716601924,
+      "recall": null,
+      "answer": "В первом полугодии 2015 года потребление домохозяйств сократилось в среднем на 7,5% к соответствующему периоду предыдущего года.",
+      "citations": [
+        {
+          "text": "Второй шок, обусловленный ухудшением условий торговли в 2015 году, привел к\nдальнейшему ослаблению рубля и сохранению негативного воздействия девальвации на\nпотребление  домохозяйств.  Следствием  этого,  наряду  с  ограничением  на  импорт\nпродовольствия, введенного в 2014 году, стал всплеск инфляции до двузначного уровня в\nпервом полугодии 2015 года. В то же время на фоне незначительного роста номинальных\nзарплат  в  частном  секторе  и  ограниченной  индексации  зарплат  и  трансфертов  в\nгосударственном  секторе2  (раздел  1.5)  в  первом  полугодии  2015  года  потребление\nдомохозяйств сократилось в среднем на 7,5% к соответствующему периоду предыдущего года.\nВ августе 2015 года девальвация рубля возобновилась, а в ноябре-декабре усилилась. В\nрезультате негативное воздействие, обусловленное ухудшением условий внешней торговли,\nна покупательную способность домохозяйств продолжилось. Падение реальных доходов в",
+          "page": 17,
+          "page_to": 17,
+          "section": "1.1.  Экономический рост: восстановление экономики откладывается",
+          "chunk_index": 71,
+          "char_start": 47608,
+          "char_end": 48534,
+          "score": 0.8388649225234985
+        },
+        {
+          "text": "12\nпримерно на 10%. В первую очередь, это было обусловлено негативным влиянием ухудшения\nусловий внешней торговли. Сохранение низких цен на нефть привело к резкой девальвации\nрубля. Благодаря режиму свободно плавающего курса рубля, импорт быстро сократился, при\nэтом сокращение физических объемов импорта на 25,7% привело к росту чистого экспорта в\n2015 году (Рисунок 1-2). Вместе с тем девальвация рубля также повлекла за собой рост\nинфляции до  двузначного  уровня. Последовавшее  за этим снижение  покупательской\nспособности домохозяйств, обусловленное отставанием реальных зарплат и доходов от\nдинамики инфляции, привело к резкому падению потребления, которое оценивается в 7,5% в\n2015 году. Такого спада не отмечалось за период после мирового финансового кризиса 2008\nгода. На фоне принимаемых властями мер по снижению инфляционного давления темп\nсмягчения денежно-кредитной политики замедлился, при этом Банк России оставил ключевую",
+          "page": 12,
+          "page_to": 13,
+          "section": "1.1.  Экономический рост: восстановление экономики откладывается",
+          "chunk_index": 49,
+          "char_start": 34026,
+          "char_end": 34964,
+          "score": 0.12876218557357788
+        },
+        {
+          "text": "воздействие низких цен на нефть на доходы бюджета. Вместе с тем это привело к\nповышению инфляции до двузначных величин, что подорвало покупательскую способность\nдомохозяйств и вызвало стремительное падение потребления на фоне резкого снижения\nреальных  зарплат.  Сокращение  реальных  доходов,  наряду   с  ростом  цен  на\nпродовольствие, привело к значительному повышению уровня бедности в 2015 году. Ввиду\nусилий по сдерживанию инфляционного давления темп смягчения денежно-кредитной\nполитики замедлился, в результате чего Банк России оставил неизменной ключевую\nпроцентную  ставку  на  уровне  11%  с  августа  2015  года. Между тем,  действие\nэкономических санкций в отношении России было продлено, что ослабило экономическую\nуверенность и ограничило доступ российским предприятиям и банкам к мировым\nфинансовым рынкам. Ввиду отсутствия доступных кредитных ресурсов и падения\nпотребительского спроса инвестиции снижались третий год подряд. Несмотря на",
+          "page": 11,
+          "page_to": 11,
+          "section": "1. Последние тенденции экономического развития: поиск",
+          "chunk_index": 41,
+          "char_start": 28629,
+          "char_end": 29584,
+          "score": 0.11105772107839584
+        },
+        {
+          "text": "(Таблица 1-1).\nВо втором полугодии 2015 года по-прежнему отмечался резкий спад инвестиций. В\nтечение года инвестиции в частном секторе сократились на фоне ослабления спроса. Между\nтем в результате экономических санкций доступ к мировым рынкам капитала и иностранным\nинвестициям был ограничен, в то время как стоимость внутренних кредитных ресурсов\nоставалась высокой ввиду приостановки цикла смягчения денежно-кредитной политики\n(раздел 1.3). Ужесточение бюджетной политики с акцентом на сокращении расходов не\nстимулировало рост доходов домохозяйств и инвестиций (раздел 1.4). В результате валовые\nинвестиции  в  основной  капитал  сократились  на  7,6%  к  соответствующему  периоду",
+          "page": 17,
+          "page_to": 17,
+          "section": "1.1.  Экономический рост: восстановление экономики откладывается",
+          "chunk_index": 73,
+          "char_start": 49133,
+          "char_end": 49817,
+          "score": 0.04804321378469467
+        }
+      ],
+      "citation_count": 4,
+      "gold_coverage": {
+        "covered": 0,
+        "total": 1
+      },
+      "semantic_review": "pending",
       "failures": [
         {
-          "case_id": "wb-paraphrase-consumption",
           "kind": "required_fact_missing",
           "facts": [
             "9,6%"
           ]
         },
         {
-          "case_id": "ca-isolation-penalty",
+          "kind": "gold_evidence_not_covered",
+          "substring": "снижение потребления домохозяйств на 9,6%",
+          "page": 8
+        }
+      ]
+    },
+    {
+      "case_id": "wb-paraphrase-gni",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "paraphrase",
+      "status": "error",
+      "expected_found": true,
+      "actual_found": null,
+      "latency_ms": 19931.284332997166,
+      "recall": null,
+      "failures": [
+        {
           "kind": "api_error",
           "error_type": "http_502",
           "status_code": 502
+        }
+      ]
+    },
+    {
+      "case_id": "wb-multipart-forecast",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "multipart",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 19836.486089014215,
+      "recall": null,
+      "answer": "Всемирный банк прогнозирует, что в 2016 году реальный ВВП России сократится на 1,9%, а в 2017 году сокращение сменится небольшим ростом в размере 1,1%.",
+      "citations": [
+        {
+          "text": "этой задачи потребует более решительной бюджетной консолидации и фактически\nисключит возможность расходования значительных средств для осуществления мер\nстимулирования инвестиций или потребления. Все сценарии исходят  из  того, что\nбюджетная консолидация будет продолжаться до конца 2017 года, и, тем не менее, каждый\nсценарий прогнозирует значительный дефицит бюджета. Наконец, до президентских\nвыборов 2018 года не ожидается никаких серьезных структурных реформ, которые могли\nбы повысить потенциал роста российской экономики в среднесрочной перспективе.\nБазовый сценарий\nБазовый сценарий Всемирного банка предполагает, что в 2016 году реальный ВВП\nРоссии сократится на 1,9%, а в 2017 году сокращение сменится небольшим ростом в\nразмере 1,1% (Таблица  2-2). По сравнению с сентябрьским выпуском Доклада об\nэкономике России прогнозируемые темпы роста были снижены на 1,3 процентных пункта -\nв основном, вследствие пересмотра прогнозируемых цен на нефть в сторону понижения.",
+          "page": 46,
+          "page_to": 46,
+          "section": "2.1. Прогноз роста: изменение задач адаптации экономики",
+          "chunk_index": 211,
+          "char_start": 138800,
+          "char_end": 139774,
+          "score": 0.9997187256813049
         },
         {
-          "case_id": "cb-isolation-report",
+          "text": "санкций. После того, как в 2015 году российская экономика сократилась на 3,7%, в 2016\nгоду ожидается дальнейший спад экономической активности, хотя его темпы замедлятся.\nСогласно базовому прогнозу Всемирного банка, в 2016 году сокращение экономики\nсоставит 1,9% (Рисунок 2-1), в результате чего объем реального ВВП останется существенно\nниже уровня 2012 года (Рисунок 2-2). В 2017 году прогнозируется положительный рост ВВП\nв размере 1,1%. Предполагается, что в 2016 году цены на нефть останутся на среднем\nуровне 2015 года (37 долларов США за баррель), что намного ниже прогнозной цены 2016\nгода (53 доллара США за баррель), приведенной в предыдущем Докладе об экономике\nРоссии (сентябрь 2015 г.); однако в последующие годы они повысятся примерно до 50\nдолларов США за баррель22. Поскольку в текущем базовом прогнозе на 2016 год цены на\nнефть даже ниже, чем в предыдущем пессимистическом сценарии (40 долларов США за\nбаррель), в настоящем докладе представлен новый набор сценариев, составленных с",
+          "page": 41,
+          "page_to": 41,
+          "section": "2.1. Прогноз роста: изменение задач адаптации экономики",
+          "chunk_index": 183,
+          "char_start": 120157,
+          "char_end": 121154,
+          "score": 0.9994839429855347
+        },
+        {
+          "text": "Негативные  факторы,  обусловившие  наступление  рецессии  в  России,  демонстрируют\nнекоторые признаки ослабления. Однако согласно текущему базовому сценарию Всемирного\nбанка, в 2016 году вновь ожидается дальнейшее сокращение российской экономики на 1,9%.\nВ 2017 году прогнозируется возобновление положительного, хотя и незначительного, роста\nВВП в 1,1%. Прогнозируется, что в 2016 году цены на нефть в среднем составят около 37\nдолларов США за баррель, после чего начиная с 2017 года они восстановятся до уровня около\n50 долларов США за баррель. Среднесрочный прогноз для России будет и впредь определяться\nв основном ценами на сырье. Помимо базового сценария предусмотрены пессимистический и\nоптимистический сценарии, основанные на цене на нефть. Согласно пессимистическому\nсценарию, сокращение экономики может составить около 2,5% в 2016 году, а в 2017 года рост\nне превысит 0,5%. Напротив, в оптимистическом сценарии прогнозируется сокращение",
+          "page": 9,
+          "page_to": 9,
+          "section": "Резюме",
+          "chunk_index": 31,
+          "char_start": 22197,
+          "char_end": 23144,
+          "score": 0.9994528889656067
+        },
+        {
+          "text": "сценарию, сокращение экономики может составить около 2,5% в 2016 году, а в 2017 года рост\nне превысит 0,5%. Напротив, в оптимистическом сценарии прогнозируется сокращение\nэкономики на 0,7% в 2016 году, после чего восстановление будет более уверенным, а рост\nэкономики в 2017 году составит 1,7%.\nРецессия сводит на нет значительные достижения России в области сокращения\nбедности. В 2015 году уровень бедности в России повысился с 11,2% до 13,4%, в то время как\nчисленность бедного населения увеличилась на  3,1 млн человек, достигнув в общей\nсложности 19,2 млн человек. Высокая инфляция также сократила реальные зарплаты на 9,5%\nв 2015 году, при этом другие источники доходов, не связанные зарплатой, такие как пенсии и\nдругие трансферты, были проиндексированы на величину ниже общей инфляции. Однако\nвследствие снижения реальных зарплат влияние рецессии на рынок труда оказалось менее\nболезненным, при этом уровень безработицы повысился лишь незначительно с рекордно",
+          "page": 9,
+          "page_to": 9,
+          "section": "Резюме",
+          "chunk_index": 32,
+          "char_start": 22974,
+          "char_end": 23941,
+          "score": 0.9516879916191101
+        }
+      ],
+      "citation_count": 4,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "wb-multipart-oil-ruble",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "multipart",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 19348.598087002756,
+      "recall": null,
+      "answer": "В 2015 году курс рубля по отношению к доллару США ослаб на 37,4%, в то время как средняя цена на нефть (Brent) упала на 47%.",
+      "citations": [
+        {
+          "text": "24\nСледование политике гибкого обменного курса помогло защитить международные и\nбюджетные   резервы страны.  Курса   Рисунок 1-19. Динамика обменного курса в России,\nрубля подстраивался под меняющиеся   Казахстане и Азербайджане (2014 = 100)\nэкономические   условия,   содействуя\nпроцессу  структурной  трансформации\nэкономики. В 2015 году, когда острота\nпроблемы с валютной ликвидностью была\nснята,  цены  на  нефть  вновь  стали\nопределяющим   фактором   динамики\nвалютного курса. (Врезка1-6). В 2015 году\nкурс рубля по отношению к доллару США\nослаб на 37,4%, в то время как средняя\nцена на нефть (Brent) упала на 47%. Это\nпривело к резкому ослаблению реального\nэффективного курса, что облегчило для\n                                                   Источник: Банк России.\nроссийской экономики переход к более\nнизким ценам на нефть за счет более благоприятных относительных цен для российских",
+          "page": 24,
+          "page_to": 25,
+          "section": "1.3. Денежно-кредитная политика и финансовый сектор: поиски",
+          "chunk_index": 112,
+          "char_start": 74899,
+          "char_end": 75794,
+          "score": 0.985558271408081
+        },
+        {
+          "text": "рынкам, препятствует притоку капитала и продолжает подрывает уверенность инвесторов. На\nфоне роста стоимости заемных средств и падения потребительского спроса у предприятий\nотсутствовали стимулы для наращивания инвестиций, поэтому валовое накопление капитала\nсократилось на 18,7% в 2015 году, при этом сокращение продолжилось третий год подряд.\nДо настоящего времени ответные меры государственной политики способствовали\nадаптации российской экономики. Благодаря проводимой Банком России политике гибкого\nвалютного курса обменный курс рубля стал в большей степени отражать фундаментальные\nфакторы, что поддержало переход экономики к новым экономическим условиям. В 2015 году\nрубль обесценился в среднем на 37,4% в номинальном выражении по отношению к доллару\nСША, в то время как цены на нефть снизились на 47%. Между тем в результате девальвации\nреального эффективного курса рубля на 16,5% импорт сократился на 25,7%, что привело почти",
+          "page": 8,
+          "page_to": 8,
+          "section": "Резюме",
+          "chunk_index": 26,
+          "char_start": 18156,
+          "char_end": 19091,
+          "score": 0.9365809559822083
+        }
+      ],
+      "citation_count": 2,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "wb-conditional-pessimistic",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "conditional",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 19563.354131008964,
+      "recall": null,
+      "answer": "По пессимистическому сценарию, цены на нефть будут существенно ниже базовых прогнозов, ВВП сократится на 2,5% в 2016 году",
+      "citations": [
+        {
+          "text": "Негативные  факторы,  обусловившие  наступление  рецессии  в  России,  демонстрируют\nнекоторые признаки ослабления. Однако согласно текущему базовому сценарию Всемирного\nбанка, в 2016 году вновь ожидается дальнейшее сокращение российской экономики на 1,9%.\nВ 2017 году прогнозируется возобновление положительного, хотя и незначительного, роста\nВВП в 1,1%. Прогнозируется, что в 2016 году цены на нефть в среднем составят около 37\nдолларов США за баррель, после чего начиная с 2017 года они восстановятся до уровня около\n50 долларов США за баррель. Среднесрочный прогноз для России будет и впредь определяться\nв основном ценами на сырье. Помимо базового сценария предусмотрены пессимистический и\nоптимистический сценарии, основанные на цене на нефть. Согласно пессимистическому\nсценарию, сокращение экономики может составить около 2,5% в 2016 году, а в 2017 года рост\nне превысит 0,5%. Напротив, в оптимистическом сценарии прогнозируется сокращение",
+          "page": 9,
+          "page_to": 9,
+          "section": "Резюме",
+          "chunk_index": 31,
+          "char_start": 22197,
+          "char_end": 23144,
+          "score": 0.9977789521217346
+        },
+        {
+          "text": "среднесрочный   потенциал   роста   российской   экономики   остается   довольно\nнезначительным.\nПессимистический сценарий\nСогласно пессимистическому сценарию, цены на нефть будут существенно ниже\nбазовых прогнозов, ВВП сократится на 2,5% в 2016 году, а затем незначительно\nвырастит в 2017 году. В этом сценарии предполагается еще одно резкое падение цен на\nнефть во второй половине 2016 года, в результате которого в 2016 году средняя цена\nбарреля нефти составит 30 долларов США. В дальнейшем прогнозируется рост цен на\nнефть до 40 долларов США за баррель в 2017 году и 45 долларов США за баррель в 2018\nгоду (Таблица 2-3). Это означает, что общий уровень мирового спроса будет ниже, чем в\nбазовом сценарии, что будет иметь отрицательные последствия для большинства видов\nсырья, экспортируемых Россией. В рамках этого сценария падение нефтяных цен приведет\nк дальнейшему обесценению рубля, что вызовет повышение относительной стоимости",
+          "page": 50,
+          "page_to": 50,
+          "section": "США)",
+          "chunk_index": 230,
+          "char_start": 151593,
+          "char_end": 152529,
+          "score": 0.9824659824371338
+        },
+        {
+          "text": "50\nПессимистический сценарий предполагает усиление бюджетных рисков. Снижение цен\nна нефть окажет непосредственное влияние на объем налоговых доходов, а снижение\nуровня экономической активности вызовет сокращение ненефтяных доходов, причем\nпрогнозируемое ослабление рубля будет недостаточным для компенсации этих эффектов.\nВ итоге, в 2016 году дефицит консолидированного бюджета превысит текущий целевой\nпоказатель, составляющий 3,0% ВВП, достигнув 5,6% ВВП. Если предположить, что политика\nфинансирования расходов останется такой же, как и в базовом сценарии, то правительству\nпридется увеличить заимствования, поскольку средств Резервного фонда не хватит на\nпокрытие прогнозируемого дефицита. Увеличение бюджетных рисков сделает еще более\nнеобходимой  налогово-бюджетную  реструктуризацию,  поскольку  дефицит  бюджета\nсоставит 3,6% ВВП в 2017 году и останется на уровне 2,7% ВВП в 2018 году.",
+          "page": 50,
+          "page_to": 51,
+          "section": "США)",
+          "chunk_index": 236,
+          "char_start": 154735,
+          "char_end": 155629,
+          "score": 0.9013645648956299
+        }
+      ],
+      "citation_count": 3,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "wb-absent-agriculture",
+      "doc_id": "7216e124-661b-4c18-8ab9-c7f4b573ead9",
+      "kind": "absent",
+      "status": "passed",
+      "expected_found": false,
+      "actual_found": false,
+      "latency_ms": 19259.0485609835,
+      "recall": null,
+      "answer": "В документе недостаточно сведений для ответа.",
+      "citations": [],
+      "citation_count": 0,
+      "gold_coverage": {
+        "covered": 0,
+        "total": 0
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "ca-exact-payment",
+      "doc_id": "06dd7ff5-ad2c-496f-bc4e-c9558a564d6f",
+      "kind": "exact",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 2876.917087996844,
+      "recall": null,
+      "answer": "The payment term under Clause 4.2 is within 30 calendar days of receipt.",
+      "citations": [
+        {
+          "text": "SERVICE AGREEMENT\n\nClause 1.1: The Contractor shall provide maintenance services for the Customer fleet.\n\nClause 4.2: The Customer shall pay each invoice within 30 calendar days of receipt.\n\nClause 7.1: The Contractor shall deliver the monthly report by the 5th business day of each\nmonth.\nClause 9.4: Late delivery incurs a penalty of 0.1% of the monthly fee per day of delay, capped at\n5% of the contract price.",
+          "page": 1,
+          "page_to": 2,
+          "section": "SERVICE AGREEMENT",
+          "chunk_index": 0,
+          "char_start": 0,
+          "char_end": 413,
+          "score": 0.7490324974060059
+        }
+      ],
+      "citation_count": 1,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "cb-exact-payment",
+      "doc_id": "9c7557f2-364d-47e6-84bc-50c1f405832b",
+      "kind": "exact",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 2294.5454599976074,
+      "recall": null,
+      "answer": "The payment term under Clause 4.2 is within 45 calendar days of receipt.",
+      "citations": [
+        {
+          "text": "SERVICE AGREEMENT\n\nClause 1.1: The Contractor shall provide maintenance services for the Customer fleet.\n\nClause 4.2: The Customer shall pay each invoice within 45 calendar days of receipt.\n\nClause 7.1: The Contractor shall deliver the monthly report by the 3rd business day of each\nmonth.\nClause 9.4: Late delivery incurs a penalty of 0.05% of the monthly fee per day of delay, capped\nat 10% of the contract price.",
+          "page": 1,
+          "page_to": 2,
+          "section": "SERVICE AGREEMENT",
+          "chunk_index": 0,
+          "char_start": 0,
+          "char_end": 415,
+          "score": 0.7421013116836548
+        }
+      ],
+      "citation_count": 1,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "ca-isolation-penalty",
+      "doc_id": "06dd7ff5-ad2c-496f-bc4e-c9558a564d6f",
+      "kind": "isolation",
+      "status": "error",
+      "expected_found": true,
+      "actual_found": null,
+      "latency_ms": 2174.173196021002,
+      "recall": null,
+      "failures": [
+        {
           "kind": "api_error",
           "error_type": "http_502",
           "status_code": 502
-        },
+        }
+      ]
+    },
+    {
+      "case_id": "cb-isolation-report",
+      "doc_id": "9c7557f2-364d-47e6-84bc-50c1f405832b",
+      "kind": "isolation",
+      "status": "error",
+      "expected_found": true,
+      "actual_found": null,
+      "latency_ms": 1377.1290279983077,
+      "recall": null,
+      "failures": [
         {
-          "case_id": "ca-paraphrase-penalty",
+          "kind": "api_error",
+          "error_type": "http_502",
+          "status_code": 502
+        }
+      ]
+    },
+    {
+      "case_id": "ca-paraphrase-penalty",
+      "doc_id": "06dd7ff5-ad2c-496f-bc4e-c9558a564d6f",
+      "kind": "paraphrase",
+      "status": "failed",
+      "expected_found": true,
+      "actual_found": false,
+      "latency_ms": 1005.49984301324,
+      "recall": null,
+      "answer": "В документе недостаточно сведений для ответа.",
+      "citations": [],
+      "citation_count": 0,
+      "gold_coverage": {
+        "covered": 0,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": [
+        {
           "kind": "found_mismatch",
           "expected": true,
           "actual": false
         },
         {
-          "case_id": "ca-paraphrase-penalty",
           "kind": "required_fact_missing",
           "facts": [
             "0.1%",
             "5%"
           ]
+        },
+        {
+          "kind": "gold_evidence_not_covered",
+          "substring": "0.1% of the monthly fee per day of delay",
+          "page": 2
         }
       ]
     },
-    "smoke": {
-      "status": "failed",
-      "summary": {
-        "total": 6,
-        "passed": 5,
-        "failed": 1,
-        "errors": 0,
-        "latency_ms": {
-          "p50": 3559.642594002071,
-          "p95": 15066.588917994522
-        }
+    {
+      "case_id": "ab-stateless-followup",
+      "doc_id": "06dd7ff5-ad2c-496f-bc4e-c9558a564d6f",
+      "kind": "stateless",
+      "status": "passed",
+      "expected_found": false,
+      "actual_found": false,
+      "latency_ms": 828.6277640145272,
+      "recall": null,
+      "answer": "В документе недостаточно сведений для ответа.",
+      "citations": [],
+      "citation_count": 0,
+      "gold_coverage": {
+        "covered": 0,
+        "total": 0
       },
-      "cases": [
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "cc-exact-survival",
+      "doc_id": "847778ab-b10c-400d-a1cc-a1f3de9d5676",
+      "kind": "exact",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 2161.034105985891,
+      "recall": null,
+      "answer": "The confidentiality obligation survives for 3 years after termination of this Agreement.",
+      "citations": [
         {
-          "scenario": "upload_ready",
-          "status": "passed",
-          "latency_ms": 67.20889698772226,
-          "details": {
-            "doc_ids": {
-              "wb-rer": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-              "contract-a": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-              "contract-b": "b7ade87c-d693-4306-ab31-843b10127a17",
-              "contract-c": "0a7674c4-9edb-4274-9748-c11b9e531e7d"
-            }
-          },
-          "failures": []
-        },
-        {
-          "scenario": "exact_answer",
-          "status": "passed",
-          "latency_ms": 15066.588917994522,
-          "details": {
-            "case_id": "wb-exact-gdp-2015",
-            "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-            "found": true,
-            "first_citation": {
-              "page_from": null,
-              "char_start": 27820,
-              "char_end": 28789
-            }
-          },
-          "failures": []
-        },
-        {
-          "scenario": "paraphrase_answer",
-          "status": "passed",
-          "latency_ms": 13019.16232900112,
-          "details": {
-            "case_id": "wb-paraphrase-consumption",
-            "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-            "found": true,
-            "first_citation": {
-              "page_from": null,
-              "char_start": 47608,
-              "char_end": 48534
-            }
-          },
-          "failures": []
-        },
-        {
-          "scenario": "absent_answer",
-          "status": "passed",
-          "latency_ms": 13114.296885003569,
-          "details": {
-            "case_id": "wb-absent-agriculture",
-            "doc_id": "f250256b-a953-49b4-9d87-8227ac4cadb2",
-            "found": false,
-            "first_citation": null
-          },
-          "failures": []
-        },
-        {
-          "scenario": "isolation_pair",
-          "status": "failed",
-          "latency_ms": 3559.642594002071,
-          "details": {
-            "ca-isolation-penalty": {
-              "doc_id": "d2e30ee3-c7ee-47db-941e-83ccba7dc102",
-              "answer": ""
-            },
-            "cb-isolation-report": {
-              "doc_id": "b7ade87c-d693-4306-ab31-843b10127a17",
-              "answer": ""
-            }
-          },
-          "failures": [
-            {
-              "case_id": "ca-isolation-penalty",
-              "kind": "api_error",
-              "status_code": 502
-            },
-            {
-              "case_id": "ca-isolation-penalty",
-              "kind": "required_fact_missing",
-              "facts": [
-                "0.1%",
-                "5%"
-              ]
-            },
-            {
-              "case_id": "cb-isolation-report",
-              "kind": "api_error",
-              "status_code": 502
-            },
-            {
-              "case_id": "cb-isolation-report",
-              "kind": "required_fact_missing",
-              "facts": [
-                "3rd business day"
-              ]
-            }
-          ]
-        },
-        {
-          "scenario": "statelessness",
-          "status": "passed",
-          "latency_ms": 607.373897000798,
-          "details": {
-            "followup_found": false,
-            "history_rejected_status": 422
-          },
-          "failures": []
+          "text": "NON-DISCLOSURE AGREEMENT\n\nClause 2.1: The confidentiality obligation survives for 3 years after termination of this\nAgreement.\n\nClause 5.3: Either party may terminate this Agreement with 60 days written notice if the other\nparty breaches a material term.",
+          "page": 1,
+          "page_to": 1,
+          "section": "NON-DISCLOSURE AGREEMENT",
+          "chunk_index": 0,
+          "char_start": 0,
+          "char_end": 254,
+          "score": 0.9982557892799377
         }
       ],
+      "citation_count": 1,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "cc-conditional-termination",
+      "doc_id": "847778ab-b10c-400d-a1cc-a1f3de9d5676",
+      "kind": "conditional",
+      "status": "passed",
+      "expected_found": true,
+      "actual_found": true,
+      "latency_ms": 2328.2834269921295,
+      "recall": null,
+      "answer": "Either party may terminate this Agreement with 60 days written notice if the other party breaches a material term.",
+      "citations": [
+        {
+          "text": "NON-DISCLOSURE AGREEMENT\n\nClause 2.1: The confidentiality obligation survives for 3 years after termination of this\nAgreement.\n\nClause 5.3: Either party may terminate this Agreement with 60 days written notice if the other\nparty breaches a material term.",
+          "page": 1,
+          "page_to": 1,
+          "section": "NON-DISCLOSURE AGREEMENT",
+          "chunk_index": 0,
+          "char_start": 0,
+          "char_end": 254,
+          "score": 0.9863344430923462
+        }
+      ],
+      "citation_count": 1,
+      "gold_coverage": {
+        "covered": 1,
+        "total": 1
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "cc-absent-governing-law",
+      "doc_id": "847778ab-b10c-400d-a1cc-a1f3de9d5676",
+      "kind": "absent",
+      "status": "passed",
+      "expected_found": false,
+      "actual_found": false,
+      "latency_ms": 794.9315790028777,
+      "recall": null,
+      "answer": "В документе недостаточно сведений для ответа.",
+      "citations": [],
+      "citation_count": 0,
+      "gold_coverage": {
+        "covered": 0,
+        "total": 0
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "contract-a-irrelevant-customer-penalty",
+      "doc_id": "06dd7ff5-ad2c-496f-bc4e-c9558a564d6f",
+      "kind": "absent",
+      "status": "passed",
+      "expected_found": false,
+      "actual_found": false,
+      "latency_ms": 998.3474769978784,
+      "recall": null,
+      "answer": "В документе недостаточно сведений для ответа.",
+      "citations": [],
+      "citation_count": 0,
+      "gold_coverage": {
+        "covered": 0,
+        "total": 0
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "contract-a-near-miss-fee-amount",
+      "doc_id": "06dd7ff5-ad2c-496f-bc4e-c9558a564d6f",
+      "kind": "absent",
+      "status": "passed",
+      "expected_found": false,
+      "actual_found": false,
+      "latency_ms": 815.6247150036506,
+      "recall": null,
+      "answer": "В документе недостаточно сведений для ответа.",
+      "citations": [],
+      "citation_count": 0,
+      "gold_coverage": {
+        "covered": 0,
+        "total": 0
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "contract-c-multipart-one-missing",
+      "doc_id": "847778ab-b10c-400d-a1cc-a1f3de9d5676",
+      "kind": "multipart",
+      "status": "error",
+      "expected_found": false,
+      "actual_found": null,
+      "latency_ms": 2123.8510019902606,
+      "recall": null,
       "failures": [
         {
-          "case_id": "ca-isolation-penalty",
           "kind": "api_error",
+          "error_type": "http_502",
           "status_code": 502
-        },
-        {
-          "case_id": "ca-isolation-penalty",
-          "kind": "required_fact_missing",
-          "facts": [
-            "0.1%",
-            "5%"
-          ]
-        },
-        {
-          "case_id": "cb-isolation-report",
-          "kind": "api_error",
-          "status_code": 502
-        },
-        {
-          "case_id": "cb-isolation-report",
-          "kind": "required_fact_missing",
-          "facts": [
-            "3rd business day"
-          ]
         }
       ]
+    },
+    {
+      "case_id": "contract-a-false-premise-liability-cap",
+      "doc_id": "06dd7ff5-ad2c-496f-bc4e-c9558a564d6f",
+      "kind": "absent",
+      "status": "passed",
+      "expected_found": false,
+      "actual_found": false,
+      "latency_ms": 831.0899499920197,
+      "recall": null,
+      "answer": "В документе недостаточно сведений для ответа.",
+      "citations": [],
+      "citation_count": 0,
+      "gold_coverage": {
+        "covered": 0,
+        "total": 0
+      },
+      "semantic_review": "pending",
+      "failures": []
+    },
+    {
+      "case_id": "contract-b-isolation-penalty-rate",
+      "doc_id": "9c7557f2-364d-47e6-84bc-50c1f405832b",
+      "kind": "isolation",
+      "status": "error",
+      "expected_found": true,
+      "actual_found": null,
+      "latency_ms": 1475.6528050056659,
+      "recall": null,
+      "failures": [
+        {
+          "kind": "api_error",
+          "error_type": "http_502",
+          "status_code": 502
+        }
+      ]
+    },
+    {
+      "case_id": "contract-b-irrelevant-early-payment-discount",
+      "doc_id": "9c7557f2-364d-47e6-84bc-50c1f405832b",
+      "kind": "absent",
+      "status": "passed",
+      "expected_found": false,
+      "actual_found": false,
+      "latency_ms": 809.4964619958773,
+      "recall": null,
+      "answer": "В документе недостаточно сведений для ответа.",
+      "citations": [],
+      "citation_count": 0,
+      "gold_coverage": {
+        "covered": 0,
+        "total": 0
+      },
+      "semantic_review": "pending",
+      "failures": []
     }
-  },
-  "findings": [
-    "retrieval wb-exact-oil-2016: gold evidence reaches dense/sparse/fused but the reranker (output_k=5) drops it before the context — a real reranker-recall limit on multi-mention numeric facts.",
-    "qa wb-paraphrase-consumption: correct content retrieved and cited, but the answer paraphrased away the exact 9,6% figure (required-fact miss).",
-    "qa ca-isolation-penalty + cb-isolation-report: EVIDENCE_REJECTED 502 — qwen2.5:7b cited an out-of-range evidence id on a 1-2-fragment context; the evidence layer correctly refused instead of fabricating a citation. Reproduces across runs.",
-    "qa ca-paraphrase-penalty: model returned found=false although the penalty clause was in context (answerability miss).",
-    "smoke isolation_pair fails for the same two EVIDENCE_REJECTED cases; all other scenarios pass with captured IDs."
+  ],
+  "failures": [
+    {
+      "case_id": "wb-paraphrase-consumption",
+      "kind": "required_fact_missing",
+      "facts": [
+        "9,6%"
+      ]
+    },
+    {
+      "case_id": "wb-paraphrase-consumption",
+      "kind": "gold_evidence_not_covered",
+      "substring": "снижение потребления домохозяйств на 9,6%",
+      "page": 8
+    },
+    {
+      "case_id": "wb-paraphrase-gni",
+      "kind": "api_error",
+      "error_type": "http_502",
+      "status_code": 502
+    },
+    {
+      "case_id": "ca-isolation-penalty",
+      "kind": "api_error",
+      "error_type": "http_502",
+      "status_code": 502
+    },
+    {
+      "case_id": "cb-isolation-report",
+      "kind": "api_error",
+      "error_type": "http_502",
+      "status_code": 502
+    },
+    {
+      "case_id": "ca-paraphrase-penalty",
+      "kind": "found_mismatch",
+      "expected": true,
+      "actual": false
+    },
+    {
+      "case_id": "ca-paraphrase-penalty",
+      "kind": "required_fact_missing",
+      "facts": [
+        "0.1%",
+        "5%"
+      ]
+    },
+    {
+      "case_id": "ca-paraphrase-penalty",
+      "kind": "gold_evidence_not_covered",
+      "substring": "0.1% of the monthly fee per day of delay",
+      "page": 2
+    },
+    {
+      "case_id": "contract-c-multipart-one-missing",
+      "kind": "api_error",
+      "error_type": "http_502",
+      "status_code": 502
+    },
+    {
+      "case_id": "contract-b-isolation-penalty-rate",
+      "kind": "api_error",
+      "error_type": "http_502",
+      "status_code": 502
+    }
   ]
 }
