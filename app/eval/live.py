@@ -3,9 +3,13 @@
 Only this module touches the real stack; everything it calls in
 app.eval.runner is unit-tested with fakes. The retrieval path constructs no
 chat model. Canonical-source verification reads the eval stack's own job
-records and uploads volume — never the dev stack's.
+records and uploads volume — never the dev stack's. Provenance: fixture
+source hashes, per-document accepted index fingerprints, the evaluated git
+tree, and a source-content hash are recorded; reused fixtures that drifted
+from current source bytes or configuration fail the run early.
 """
 
+import hashlib
 import os
 import subprocess
 from datetime import datetime, timezone
@@ -17,6 +21,7 @@ from app.eval.config import settings as eval_settings
 from app.eval.dataset import dataset_sha256, load_dataset
 from app.eval.fixtures import generate_fixtures
 from app.eval.runner import (
+    FixtureError,
     build_report,
     ensure_fixtures,
     run_qa,
@@ -71,6 +76,19 @@ def _revision() -> str:
         return "unknown"
 
 
+def _source_tree() -> str | None:
+    """The evaluated git tree (HEAD^{tree}); env override for containers."""
+    if os.environ.get("GIT_TREE"):
+        return os.environ["GIT_TREE"]
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD^{tree}"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except Exception:
+        return None
+
+
 def _dirty() -> bool:
     if os.environ.get("GIT_DIRTY"):
         return os.environ["GIT_DIRTY"].lower() == "true"
@@ -82,6 +100,75 @@ def _dirty() -> bool:
         return bool(result.stdout.strip())
     except Exception:
         return True  # unknown tree state is reported dirty, never clean
+
+
+def _source_content_hash() -> str:
+    """SHA-256 over the actual evaluated source content (app/ tree).
+
+    A dirty tree is labeled non-release precisely because HEAD does not
+    identify the code; this hash does. Computed from the files on disk, so
+    it works inside containers without a .git directory.
+    """
+    root = Path(__file__).resolve().parent.parent  # the app/ package
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")):
+        digest.update(str(path.relative_to(root)).encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _fixture_provenance(fixtures: dict) -> dict:
+    """Per-fixture source identity: path plus SHA-256 of the exact bytes."""
+    return {
+        fixture_id: {
+            "path": str(path),
+            "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+        }
+        for fixture_id, path in fixtures.items()
+    }
+
+
+def _document_provenance(job_store, doc_ids: dict) -> dict:
+    """Per-document accepted index fingerprint from the eval stack's records."""
+    documents = {}
+    for fixture_id, doc_id in doc_ids.items():
+        record = job_store.get_document(doc_id) or {}
+        documents[fixture_id] = {
+            "doc_id": doc_id,
+            "accepted_run_id": record.get("accepted_run_id") or None,
+            "index_fingerprint": record.get("index_fingerprint") or None,
+            "source_sha256": record.get("source_sha256") or None,
+        }
+    return documents
+
+
+def _fail_on_fixture_drift(job_store, fixtures: dict, doc_ids: dict) -> None:
+    """Fail early when a reused fixture differs from current bytes/config.
+
+    A replayed upload returns the ORIGINAL document; if the fixture file on
+    disk no longer matches the indexed source bytes, or the indexed
+    fingerprint no longer matches the current configuration, every later
+    measurement would describe a different setup than the report claims.
+    """
+    from app.services.fingerprint import get_current_index_fingerprint
+
+    current_fingerprint = get_current_index_fingerprint()
+    for fixture_id, doc_id in doc_ids.items():
+        record = job_store.get_document(doc_id) or {}
+        source_hash = hashlib.sha256(Path(fixtures[fixture_id]).read_bytes()).hexdigest()
+        if record.get("source_sha256") != source_hash:
+            raise FixtureError(
+                f"fixture {fixture_id}: indexed source bytes differ from the "
+                f"current file; re-index before evaluating"
+            )
+        if record.get("index_fingerprint") != current_fingerprint:
+            raise FixtureError(
+                f"fixture {fixture_id}: indexed configuration fingerprint "
+                f"differs from the current configuration; re-index before "
+                f"evaluating"
+            )
 
 
 def _settings_snapshot() -> dict:
@@ -107,8 +194,10 @@ def _models() -> dict:
 
     return {
         "embedding": settings.embedding_model,
+        "embedding_revision": getattr(settings, "embedding_revision", None),
         "sparse": settings.sparse_model,
         "reranker": settings.reranker_model,
+        "reranker_revision": getattr(settings, "reranker_revision", None),
         "llm": settings.llm_model,
     }
 
@@ -227,6 +316,8 @@ def run_command(command: str, *, dataset: str, api_url: str | None = None) -> di
         eval_settings.eval_request_timeout_seconds,
     )
 
+    store = None
+    documents: dict = {}
     if command == "smoke":
         results = run_smoke(api, fixtures, cases)
     else:
@@ -239,6 +330,8 @@ def run_command(command: str, *, dataset: str, api_url: str | None = None) -> di
             collection=eval_settings.eval_qdrant_collection,
         )
         job_store = JobStore(redis_url=eval_settings.eval_redis_url)
+        _fail_on_fixture_drift(job_store, fixtures, doc_ids)
+        documents = _document_provenance(job_store, doc_ids)
 
         if command == "retrieval":
             from app.services.reranker import reranker
@@ -275,9 +368,13 @@ def run_command(command: str, *, dataset: str, api_url: str | None = None) -> di
         dataset_hash=dataset_sha256(dataset),
         results=results,
         models=_models(),
-        index_fingerprint=_index_fingerprint(store) if command != "smoke" else None,
+        index_fingerprint=_index_fingerprint(store) if store is not None else None,
         settings_snapshot=_settings_snapshot(),
         revision=_revision(),
         dirty=_dirty(),
         created_at=datetime.now(timezone.utc).isoformat(),
+        fixtures=_fixture_provenance(fixtures),
+        documents=documents,
+        source_tree=_source_tree(),
+        source_content_sha256=_source_content_hash(),
     )

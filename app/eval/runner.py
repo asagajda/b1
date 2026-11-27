@@ -80,17 +80,26 @@ def build_report(
     dataset_hash: str,
     results: list[dict],
     models: dict,
-    index_fingerprint: str | None,
+    index_fingerprint: str | None = None,
     settings_snapshot: dict,
     revision: str,
     dirty: bool,
     created_at: str,
+    fixtures: dict | None = None,
+    documents: dict | None = None,
+    source_tree: str | None = None,
+    source_content_sha256: str | None = None,
 ) -> dict:
     """One compact report; deterministic for identical inputs.
 
     Status is "passed" only when every case passed — any assertion failure
     or case error fails the run, and every failure is preserved at the top
-    level as well as inside its case.
+    level as well as inside its case. Provenance: per-fixture source hashes
+    and per-document accepted index fingerprints (never one arbitrary
+    fingerprint for the whole report), the evaluated git tree, and a source
+    content hash. A dirty tree is labeled non-release: HEAD alone does not
+    identify the evaluated code. Machine status and human semantic-review
+    status are reported separately — the latter is never auto-filled.
     """
     passed = [r for r in results if r["status"] == "passed"]
     failed = [r for r in results if r["status"] == "failed"]
@@ -112,6 +121,14 @@ def build_report(
         stage: sum(hits) / len(hits) for stage, hits in recall_stages.items()
     }
 
+    covered = sum((r.get("gold_coverage") or {}).get("covered", 0) for r in results)
+    total_spans = sum((r.get("gold_coverage") or {}).get("total", 0) for r in results)
+    citation_coverage = {
+        "covered": covered,
+        "total": total_spans,
+        "ratio": (covered / total_spans) if total_spans else None,
+    }
+
     failures = [
         {"case_id": r.get("case_id") or r.get("scenario"), **failure}
         for r in results
@@ -122,10 +139,15 @@ def build_report(
         "command": command,
         "created_at": created_at,
         "code_revision": revision,
+        "source_tree": source_tree,
+        "source_content_sha256": source_content_sha256,
         "dirty_tree": dirty,
+        "release": not dirty,
         "dataset_path": str(dataset_path),
         "dataset_sha256": dataset_hash,
         "models": models,
+        "fixtures": fixtures or {},
+        "documents": documents or {},
         "index_fingerprint": index_fingerprint,
         "settings": settings_snapshot,
         "status": "passed" if not failed and not errors else "failed",
@@ -141,6 +163,7 @@ def build_report(
         },
         "answerability": confusion_counts(pairs),
         "retrieval_recall": retrieval_recall,
+        "citation_coverage": citation_coverage,
         "semantic_review": "pending_manual_checklist",
         "cases": results,
         "failures": failures,
@@ -239,8 +262,10 @@ def _check_citation(
     The Citation wire shape is (text, page, page_to, chunk_index,
     char_start, char_end) — it carries no doc_id, so document ownership is
     proven positively: the citation's text must equal this document's payload
-    at that chunk_index and slice this document's canonical text. A chunk
-    that exists only in a SIBLING document is a cross-document violation.
+    at that chunk_index, its offsets must equal the payload's OWN offsets
+    (a repeated text matching another occurrence is not the cited span), and
+    it must slice this document's canonical text. A chunk that exists only
+    in a SIBLING document is a cross-document violation.
     """
     failures = []
     chunk_index = citation.get("chunk_index")
@@ -259,6 +284,13 @@ def _check_citation(
         return failures
     if payload.get("text") != citation.get("text"):
         failures.append({"kind": "citation_payload_mismatch", "chunk_index": chunk_index})
+    if (payload.get("char_start"), payload.get("char_end")) != (
+        citation.get("char_start"),
+        citation.get("char_end"),
+    ):
+        failures.append(
+            {"kind": "citation_payload_offset_mismatch", "chunk_index": chunk_index}
+        )
     if doc_id not in cache:
         cache[doc_id] = canonical_text_for(doc_id)
     canonical = cache[doc_id]
@@ -278,9 +310,71 @@ def _check_citation(
     return failures
 
 
-def _evaluate_qa_case(case, doc_id, body, latency_ms, payload_for, canonical_text_for, cache, sibling_has_text):
+def _check_gold_coverage(case, citations) -> tuple[list[dict], dict]:
+    """Every labeled gold span must occur in a returned citation on its page.
+
+    Returns (failures, coverage) where coverage is {covered, total} for the
+    report's citation-coverage metric — kept separate from retrieval recall.
+    """
+    spans = case.coverage_spans()
+    if not case.expected_found or not spans:
+        return [], {"covered": 0, "total": 0}
     failures = []
-    actual_found = bool(body.get("found"))
+    covered = 0
+    for span in spans:
+        accepted = {_normalize(span.substring)} | {
+            _normalize(alt) for alt in span.alternatives
+        }
+        hit = any(
+            citation.get("page") == span.page
+            and any(needle in _normalize(citation.get("text", "")) for needle in accepted)
+            for citation in citations
+        )
+        if hit:
+            covered += 1
+        else:
+            failures.append(
+                {
+                    "kind": "gold_evidence_not_covered",
+                    "substring": span.substring,
+                    "page": span.page,
+                }
+            )
+    return failures, {"covered": covered, "total": len(spans)}
+
+
+def _protocol_error(case, doc_id, latency_ms, detail):
+    """The primary protocol error, with no cascading fact/citation failures."""
+    return {
+        "case_id": case.case_id,
+        "doc_id": doc_id,
+        "kind": case.kind,
+        "status": "error",
+        "expected_found": case.expected_found,
+        "actual_found": None,  # a malformed body is never a correct refusal
+        "latency_ms": latency_ms,
+        "recall": None,
+        "failures": [{"kind": "protocol_error", "detail": detail}],
+    }
+
+
+def _evaluate_qa_case(case, doc_id, body, latency_ms, payload_for, canonical_text_for, cache, sibling_has_text):
+    from pydantic import ValidationError
+
+    from app.models.schemas import AnswerResponse
+
+    try:
+        # Strict protocol validation BEFORE any field is read: missing found,
+        # string "false", malformed citations, extra fields, and arbitrary
+        # absence prose are protocol errors, not answer data.
+        response = AnswerResponse.model_validate(body, strict=True)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        detail = ".".join(str(part) for part in first.get("loc", ())) or "schema"
+        return _protocol_error(case, doc_id, latency_ms, detail)
+
+    failures = []
+    actual_found = response.found
     if actual_found != case.expected_found:
         failures.append(
             {
@@ -289,7 +383,7 @@ def _evaluate_qa_case(case, doc_id, body, latency_ms, payload_for, canonical_tex
                 "actual": actual_found,
             }
         )
-    answer = body.get("answer", "")
+    answer = response.answer
     missing = facts_missing(answer, case.required_facts)
     if missing:
         failures.append({"kind": "required_fact_missing", "facts": missing})
@@ -297,7 +391,7 @@ def _evaluate_qa_case(case, doc_id, body, latency_ms, payload_for, canonical_tex
     if leaked:
         failures.append({"kind": "forbidden_fact_present", "facts": leaked})
 
-    citations = body.get("citations", [])
+    citations = [citation.model_dump() for citation in response.citations]
     if actual_found and not citations:
         # Gold context is NEVER substituted: a found answer without citations
         # is a failure, full stop.
@@ -311,6 +405,8 @@ def _evaluate_qa_case(case, doc_id, body, latency_ms, payload_for, canonical_tex
                 sibling_has_text,
             )
         )
+    coverage_failures, coverage = _check_gold_coverage(case, citations)
+    failures.extend(coverage_failures)
 
     return {
         "case_id": case.case_id,
@@ -321,7 +417,13 @@ def _evaluate_qa_case(case, doc_id, body, latency_ms, payload_for, canonical_tex
         "actual_found": actual_found,
         "latency_ms": latency_ms,
         "recall": None,
-        "citations": len(citations),
+        # Raw evidence: the exact answer and full citations, independently
+        # traceable; citation_count is a convenience, never a substitute.
+        "answer": answer,
+        "citations": citations,
+        "citation_count": len(citations),
+        "gold_coverage": coverage,
+        "semantic_review": case.semantic_review,
         "failures": failures,
     }
 
@@ -530,7 +632,8 @@ def run_smoke(api, fixtures, cases, *, poll_interval=2.0, sleep=None, clock=None
                 "found": body.get("found") if isinstance(body, dict) else None,
                 "first_citation": (
                     {
-                        "page_from": citations[0].get("page_from"),
+                        # The public citation field is "page" (not page_from).
+                        "page": citations[0].get("page"),
                         "char_start": citations[0].get("char_start"),
                         "char_end": citations[0].get("char_end"),
                     }

@@ -39,6 +39,20 @@ class GoldEvidence(BaseModel):
     page: int = Field(ge=1)
 
 
+class GoldSpan(BaseModel):
+    """One labeled gold span for answer-citation coverage.
+
+    ``alternatives`` are explicitly labeled acceptable alternative substrings
+    on the same page: any one of them in a returned citation covers the span.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    substring: str = Field(min_length=1)
+    page: int = Field(ge=1)
+    alternatives: list[str] = Field(default_factory=list)
+
+
 class EvalCase(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -48,6 +62,9 @@ class EvalCase(BaseModel):
     expected_found: bool
     kind: CaseKind
     gold_evidence: GoldEvidence | None = None
+    # Answer-citation coverage labels: every span must occur in at least one
+    # returned citation on an accepted page. Defaults to [gold_evidence].
+    gold_spans: list[GoldSpan] = Field(default_factory=list)
     required_facts: list[str] = Field(default_factory=list)
     # Isolation guards: literals from a sibling document that must NOT leak
     # into this document's answer.
@@ -59,6 +76,16 @@ class EvalCase(BaseModel):
         if self.kind not in _GOLD_OPTIONAL_KINDS and self.gold_evidence is None:
             raise ValueError(f"kind={self.kind} requires gold_evidence")
         return self
+
+    def coverage_spans(self) -> list[GoldSpan]:
+        """The spans answer citations must cover (gold_spans or the primary)."""
+        if self.gold_spans:
+            return list(self.gold_spans)
+        if self.gold_evidence is not None:
+            return [
+                GoldSpan(substring=self.gold_evidence.substring, page=self.gold_evidence.page)
+            ]
+        return []
 
 
 def load_dataset(path) -> list[EvalCase]:

@@ -1,6 +1,6 @@
 # Frozen evaluation
 
-One frozen, source-labeled dataset (`dataset.jsonl`, 20 cases over 4
+One frozen, source-labeled dataset (`dataset.jsonl`, 26 cases over 4
 documents) and three commands that measure the real stack. No paid model, no
 parameter grid, no LLM judge: retrieval recall is measured per stage, the QA
 contract is verified independently against Qdrant payloads and the canonical
@@ -19,10 +19,60 @@ source, and every failure is preserved in one compact JSON report.
 - `contract-c` — generated NDA: exact period, conditional termination, absent
   governing law.
 
+Targeted adversarial rows (added after the grounding work): retrieved-but-
+irrelevant evidence, near-miss entity, multipart with one missing component,
+false premise, and wrong-document isolation. Unsupported-nonnumeric-claim
+behavior is covered deterministically at the service level
+(`tests/unit/test_claim_verifier.py`), not left to live-model coincidence.
+
 Every row records `semantic_review: "pending"` — labels were authored against
 the extracted source text and machine-verified to appear on the cited page,
 but no human semantic review has happened yet; the report says so instead of
 claiming otherwise.
+
+## Protocol strictness
+
+Every HTTP-200 body is validated with the strict public `AnswerResponse`
+schema before any field is read: a missing `found`, a string `"false"`,
+malformed citations, extra fields, or arbitrary absence prose is a
+`protocol_error` with `actual_found=null` — never a correct refusal, and
+never a cascade of derived fact/citation failures. Each QA case result keeps
+the raw `answer` and full `citations` (`citation_count` is a convenience
+only). Citation offsets are compared directly with the cited Qdrant payload's
+own offsets, so a repeated text matching another occurrence fails. For
+answerable cases every labeled gold span (`gold_spans`, or the primary
+`gold_evidence`; `alternatives` are explicitly labeled acceptable wordings)
+must occur in at least one returned citation on an accepted page — reported
+as `citation_coverage`, separate from retrieval-stage `retrieval_recall`.
+
+## Provenance
+
+Each report records: per-fixture source SHA-256, per-document accepted index
+fingerprint (never one arbitrary fingerprint for the whole report), resolved
+model revisions, the evaluated git tree (`HEAD^{tree}`), and a SHA-256 over
+the actual `app/` source content. A dirty tree sets `release: false` — HEAD
+alone does not identify the evaluated code. Reused fixtures whose indexed
+bytes or configuration fingerprint drifted from the current source fail the
+run before any measurement.
+
+## Human review gate
+
+Machine status (`status`, `summary`, `failures`) and human semantic-review
+status (`semantic_review`, per-case `semantic_review`) are reported
+separately; a passing model run never upgrades review status. When a human
+review actually happens, record it in `eval/review.json`:
+
+```json
+{
+  "reviewer": "<name>",
+  "date": "<YYYY-MM-DD>",
+  "dataset_sha256": "<hash of the reviewed dataset bytes>",
+  "cases": {"<case_id>": "approved | rejected | needs_changes"}
+}
+```
+
+The review inspects question wording, answerability, required facts, and
+acceptable evidence; `dataset_sha256` pins exactly what was reviewed.
 
 ## Commands
 

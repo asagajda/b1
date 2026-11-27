@@ -123,6 +123,8 @@ class AnswerabilityResult(BaseModel):
 # === Question / Answer (public contract) ===
 
 class Citation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     text: str = Field(min_length=1, description="Exact source text of the chunk")
     page: int = Field(ge=1, description="Page number (page_from)")
     page_to: Optional[int] = Field(default=None, description="End page if chunk spans multiple pages")
@@ -149,6 +151,8 @@ class SearchDebug(BaseModel):
     """Actual pipeline diagnostics — every count/ID derives from a real
     operation (branch probes run only when debug is requested; they never
     replace or alter the primary fused query)."""
+
+    model_config = ConfigDict(extra="forbid")
 
     dense_hits: int = Field(default=0, description="Actual results returned by the dense vector branch")
     sparse_hits: int = Field(default=0, description="Actual results returned by the sparse (BM25) branch")
@@ -186,7 +190,7 @@ class QuestionRequest(BaseModel):
 
 
 class AnswerResponse(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     answer: str = Field(min_length=1)
     found: bool

@@ -455,10 +455,13 @@ def test_qa_found_false_is_a_valid_negative_pass():
 
 
 def test_qa_missing_citations_fail_never_substitute_gold():
+    # found=true with zero citations violates the response schema: a protocol
+    # error (never a pass, and gold context is never substituted for it).
     api = FakeApi(responses={"What is the term?": (200, _answer_body(citations=[]))})
     (result,) = _run_qa([_qa_case()], api)
-    assert result["status"] == "failed"
-    assert "citation_missing" in {f["kind"] for f in result["failures"]}
+    assert result["status"] == "error"
+    assert result["actual_found"] is None
+    assert [f["kind"] for f in result["failures"]] == ["protocol_error"]
 
 
 def test_qa_citation_payload_mismatch_fails():
@@ -724,3 +727,292 @@ def test_generated_fixtures_are_byte_deterministic(tmp_path):
     _write_pdf(first, _CONTRACTS["contract-a"])
     _write_pdf(second, _CONTRACTS["contract-a"])
     assert first.read_bytes() == second.read_bytes()
+
+
+# ---------------------------------------------------------------------------
+# H6: strict protocol, raw evidence, gold coverage, provenance
+# ---------------------------------------------------------------------------
+
+from app.models.schemas import NOT_FOUND_ANSWER  # noqa: E402
+
+
+def _negative_body(**overrides):
+    body = {"answer": NOT_FOUND_ANSWER, "found": False, "citations": [], "debug": None}
+    body.update(overrides)
+    return body
+
+
+def test_qa_missing_found_field_is_protocol_error_not_refusal():
+    api = FakeApi(responses={"What is the term?": (200, {"answer": "x", "citations": []})})
+    (result,) = _run_qa([_qa_case(expected_found=False, kind="absent", gold_evidence=None)], api)
+
+    assert result["status"] == "error"
+    assert result["actual_found"] is None  # never counted as a correct refusal
+    assert [f["kind"] for f in result["failures"]] == ["protocol_error"]
+
+
+def test_qa_string_false_found_is_protocol_error():
+    api = FakeApi(responses={"What is the term?": (200, _answer_body(found="false"))})
+    (result,) = _run_qa([_qa_case()], api)
+
+    assert result["status"] == "error"
+    assert result["actual_found"] is None
+    assert [f["kind"] for f in result["failures"]] == ["protocol_error"]
+
+
+def test_qa_malformed_citation_is_protocol_error_without_cascading_failures():
+    bad = _citation()
+    del bad["char_end"]
+    api = FakeApi(responses={"What is the term?": (200, _answer_body(citations=[bad]))})
+    (result,) = _run_qa([_qa_case(required_facts=["never present fact"])], api)
+
+    assert result["status"] == "error"
+    # Only the primary protocol error is recorded — no cascading fact or
+    # citation failures derived from an invalid body.
+    assert [f["kind"] for f in result["failures"]] == ["protocol_error"]
+
+
+def test_qa_extra_response_fields_are_protocol_errors():
+    api = FakeApi(
+        responses={"What is the term?": (200, _answer_body(unexpected_field="x"))}
+    )
+    (result,) = _run_qa([_qa_case()], api)
+
+    assert result["status"] == "error"
+    assert [f["kind"] for f in result["failures"]] == ["protocol_error"]
+
+
+def test_qa_arbitrary_absence_prose_is_protocol_error():
+    api = FakeApi(
+        responses={
+            "What is the term?": (200, _negative_body(answer="В документе нет таких сведений."))
+        }
+    )
+    (result,) = _run_qa(
+        [_qa_case(expected_found=False, kind="absent", gold_evidence=None)], api
+    )
+
+    assert result["status"] == "error"
+    assert result["actual_found"] is None
+
+
+def test_qa_valid_negative_response_passes_as_true_negative():
+    api = FakeApi(responses={"What is the term?": (200, _negative_body())})
+    (result,) = _run_qa(
+        [
+            _qa_case(
+                expected_found=False, kind="absent", gold_evidence=None,
+                required_facts=[],
+            )
+        ],
+        api,
+    )
+
+    assert result["status"] == "passed"
+    assert result["actual_found"] is False
+    assert result["answer"] == NOT_FOUND_ANSWER
+    assert result["citations"] == []
+
+
+def test_qa_result_preserves_raw_answer_and_full_citations():
+    api = FakeApi()
+    (result,) = _run_qa([_qa_case()], api)
+
+    assert result["answer"] == "The term is 30 calendar days."
+    assert result["citations"] == [_citation()]
+    assert result["citation_count"] == 1
+
+
+def test_qa_citation_offsets_must_match_the_cited_payload():
+    # Citation offsets differ from the payload's own offsets.
+    api = FakeApi(
+        responses={
+            "What is the term?": (200, _answer_body(citations=[_citation(char_start=101)]))
+        }
+    )
+    (result,) = _run_qa([_qa_case()], api)
+
+    kinds = [f["kind"] for f in result["failures"]]
+    assert "citation_payload_offset_mismatch" in kinds
+
+
+def test_qa_repeated_text_offset_must_match_the_cited_payload():
+    # The citation text occurs TWICE in the canonical text; the citation's
+    # offsets slice the second occurrence while the payload cites the first.
+    # A canonical-slice-only check would pass; the payload-offset comparison
+    # must fail it.
+    text = "The term is 30 calendar days."
+    canonical = text + ("x" * 50) + text
+    second_start = len(text) + 50
+    payload = _payload(char_start=0, char_end=len(text))
+    citation = _citation(char_start=second_start, char_end=second_start + len(text))
+    api = FakeApi(responses={"What is the term?": (200, _answer_body(citations=[citation]))})
+    (result,) = _run_qa(
+        [_qa_case()],
+        api,
+        payload_for=lambda doc_id, chunk_index: payload,
+        canonical_text_for=lambda doc_id: canonical,
+    )
+
+    kinds = [f["kind"] for f in result["failures"]]
+    assert "citation_payload_offset_mismatch" in kinds
+
+
+# === Gold-evidence citation coverage ===
+
+
+def test_qa_gold_span_must_be_covered_by_a_returned_citation():
+    # Structurally valid citation that does not contain the gold span.
+    other = _citation(text="A different clause entirely.", char_start=100, char_end=131)
+    payload = _payload(text="A different clause entirely.", char_end=131)
+    api = FakeApi(responses={"What is the term?": (200, _answer_body(citations=[other]))})
+    (result,) = _run_qa(
+        [_qa_case()],
+        api,
+        payload_for=lambda doc_id, chunk_index: payload,
+    )
+
+    kinds = [f["kind"] for f in result["failures"]]
+    assert "gold_evidence_not_covered" in kinds
+
+
+def test_qa_gold_span_on_another_page_is_not_covered():
+    payload = _payload(page_from=3, page_to=3)
+    citation = _citation(page=3, page_to=3)
+    api = FakeApi(responses={"What is the term?": (200, _answer_body(citations=[citation]))})
+    (result,) = _run_qa(
+        [_qa_case()],  # gold page is 2
+        api,
+        payload_for=lambda doc_id, chunk_index: payload,
+    )
+
+    kinds = [f["kind"] for f in result["failures"]]
+    assert "gold_evidence_not_covered" in kinds
+
+
+def test_qa_multipart_requires_every_gold_span():
+    case = _qa_case(
+        kind="multipart",
+        gold_spans=[
+            {"substring": "30 calendar days", "page": 2},
+            {"substring": "0.1% penalty", "page": 2},
+        ],
+    )
+    api = FakeApi()  # citation covers only the first span
+    (result,) = _run_qa([case], api)
+
+    kinds = [f["kind"] for f in result["failures"]]
+    assert "gold_evidence_not_covered" in kinds
+    missing = [f for f in result["failures"] if f["kind"] == "gold_evidence_not_covered"]
+    assert missing[0]["substring"] == "0.1% penalty"
+
+
+def test_qa_gold_span_alternative_is_accepted():
+    case = _qa_case(
+        gold_spans=[
+            {
+                "substring": "term of thirty days",
+                "page": 2,
+                "alternatives": ["30 calendar days"],
+            }
+        ]
+    )
+    api = FakeApi()
+    (result,) = _run_qa([case], api)
+
+    assert result["status"] == "passed"
+
+
+def test_report_separates_retrieval_recall_from_citation_coverage():
+    results = [
+        _case_result(
+            case_id="a",
+            expected_found=True,
+            actual_found=True,
+            recall={"dense": True, "context": True},
+            gold_coverage={"covered": 1, "total": 2},
+        ),
+        _case_result(
+            case_id="b",
+            expected_found=True,
+            actual_found=True,
+            recall={"dense": True, "context": False},
+            gold_coverage={"covered": 2, "total": 2},
+        ),
+    ]
+    report = _build(results)
+
+    assert report["retrieval_recall"]["context"] == 0.5
+    assert report["citation_coverage"] == {"covered": 3, "total": 4, "ratio": 0.75}
+
+
+# === Provenance ===
+
+
+def test_report_records_fixtures_documents_tree_and_release_label():
+    report = _build(
+        [_case_result()],
+        fixtures={"wb-rer": {"path": "wb.pdf", "sha256": "cd" * 32}},
+        documents={"wb-rer": {"doc_id": "doc-1", "index_fingerprint": "fp-1"}},
+        source_tree="tree123",
+        source_content_sha256="ef" * 32,
+        dirty=True,
+    )
+
+    assert report["fixtures"]["wb-rer"]["sha256"] == "cd" * 32
+    assert report["documents"]["wb-rer"]["index_fingerprint"] == "fp-1"
+    assert report["source_tree"] == "tree123"
+    assert report["source_content_sha256"] == "ef" * 32
+    # A dirty tree is labeled non-release; HEAD alone does not identify code.
+    assert report["release"] is False
+
+
+def test_report_clean_tree_is_release_labeled():
+    report = _build([_case_result()], dirty=False)
+    assert report["release"] is True
+
+
+def test_report_carries_per_case_semantic_review_status():
+    report = _build([_case_result(semantic_review="pending")])
+    assert report["cases"][0]["semantic_review"] == "pending"
+    assert report["semantic_review"] == "pending_manual_checklist"
+
+
+def test_smoke_first_citation_uses_the_public_page_field(tmp_path):
+    fixture = tmp_path / "wb.pdf"
+    fixture.write_bytes(b"%PDF-1.4 fake")
+    api = FakeApi()
+    cases = [
+        _qa_case(case_id="ex", kind="exact"),
+        _qa_case(case_id="para", kind="paraphrase", question="Paraphrased?"),
+        _qa_case(
+            case_id="abs", kind="absent", question="Missing?",
+            expected_found=False, gold_evidence=None, required_facts=[],
+        ),
+        _qa_case(case_id="iso-a", kind="isolation", question="Term A?"),
+        _qa_case(case_id="iso-b", kind="isolation", question="Term B?", doc_fixture="doc-b"),
+        _qa_case(
+            case_id="state", kind="stateless", question="And the other?",
+            expected_found=False, gold_evidence=None, required_facts=[],
+        ),
+    ]
+    api._responses = {
+        "Paraphrased?": (200, _answer_body()),
+        "Missing?": (200, _answer_body(found=False, citations=[], answer=NOT_FOUND_ANSWER)),
+        "Term A?": (200, _answer_body()),
+        "Term B?": (200, _answer_body()),
+        "And the other?": (200, _answer_body(found=False, citations=[], answer=NOT_FOUND_ANSWER)),
+    }
+    import itertools
+
+    scenarios = run_smoke(
+        api,
+        {"wb-rer": fixture, "doc-a": fixture, "doc-b": fixture},
+        cases,
+        clock=lambda: next(itertools.count(1.0, 1.0)),
+        sleep=lambda s: None,
+    )
+
+    exact = scenarios[1]
+    assert exact["details"]["first_citation"]["page"] == 2
+    assert "page_from" not in exact["details"]["first_citation"]
