@@ -187,7 +187,11 @@ def test_numeric_no_cross_chunk_token_synthesis():
         assemble_answer(draft(("Ставка 0.1%.", [1, 2])), context, doc_id="d1")
 
 
-def test_numeric_claim_without_numbers_passes():
+def test_numeric_layer_alone_passes_nonnumeric_claims():
+    """The deterministic numeric layer is defense-in-depth only: an unrelated
+    nonnumeric claim passes it. Semantic rejection after verifier integration
+    is asserted in tests/unit/test_claim_verifier.py
+    (test_unrelated_nonnumeric_claim_rejected_after_verifier_integration)."""
     _assemble_one("Ответ без чисел.", "совершенно другой текст")
 
 

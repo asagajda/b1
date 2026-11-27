@@ -12,10 +12,14 @@ from app.models.schemas import (
     NOT_FOUND_ANSWER,
     AnswerDraft,
     AnswerResponse,
+    AnswerabilityResult,
     Citation,
     ClaimDraft,
+    ClaimVerdict,
+    ClaimVerification,
     QuestionRequest,
     SearchDebug,
+    VerificationResult,
 )
 
 
@@ -115,6 +119,21 @@ def test_draft_rejects_model_authored_location_or_answer_fields():
 
 def test_not_found_answer_string_is_fixed():
     assert NOT_FOUND_ANSWER == "В документе недостаточно сведений для ответа."
+
+
+def test_not_found_response_requires_the_exact_absence_constant():
+    ok = AnswerResponse(answer=NOT_FOUND_ANSWER, found=False)
+    assert ok.answer == NOT_FOUND_ANSWER
+
+    with pytest.raises(ValidationError):
+        AnswerResponse(answer="В документе нет таких сведений.", found=False)
+    with pytest.raises(ValidationError):
+        AnswerResponse(answer=NOT_FOUND_ANSWER + " Уточните вопрос.", found=False)
+
+
+def test_found_response_must_not_reuse_the_absence_constant():
+    with pytest.raises(ValidationError):
+        AnswerResponse(answer=NOT_FOUND_ANSWER, found=True, citations=[_citation()])
 
 
 def test_answer_response_found_citations_invariant_both_directions():
@@ -240,3 +259,50 @@ def test_debug_carries_actual_branch_ids_and_provenance():
     assert debug.timings_ms["total"] == 12.0
     assert debug.models["llm"] == "qwen2.5:7b"
     assert debug.index_fingerprint == "fp-test"
+
+
+# === Verification contracts (structured verifier output) ===
+
+
+def test_verification_result_roundtrip_and_verdict_values():
+    result = VerificationResult(
+        claims=[
+            ClaimVerification(claim_id=1, verdict=ClaimVerdict.SUPPORTED),
+            ClaimVerification(claim_id=2, verdict=ClaimVerdict.UNSUPPORTED),
+            ClaimVerification(claim_id=3, verdict=ClaimVerdict.INSUFFICIENT),
+        ],
+        covers_all_claims=False,
+    )
+    assert result.claims[0].verdict is ClaimVerdict.SUPPORTED
+    assert result.claims[1].verdict.value == "unsupported"
+    assert result.claims[2].verdict.value == "insufficient_evidence"
+
+
+def test_verification_contracts_forbid_missing_and_extra_fields():
+    with pytest.raises(ValidationError):
+        VerificationResult(claims=[{"claim_id": 1}], covers_all_claims=True)
+    with pytest.raises(ValidationError):
+        VerificationResult(
+            claims=[{"claim_id": 1, "verdict": "supported", "rationale": "..."}],
+            covers_all_claims=True,
+        )
+    with pytest.raises(ValidationError):
+        VerificationResult(claims=[{"claim_id": 1, "verdict": "supported"}])
+    with pytest.raises(ValidationError):
+        VerificationResult(
+            claims=[{"claim_id": 1, "verdict": "supported"}],
+            covers_all_claims=True,
+            explanation="free-form prose is not part of the contract",
+        )
+    with pytest.raises(ValidationError):
+        ClaimVerification(claim_id=0, verdict="supported")
+    with pytest.raises(ValidationError):
+        ClaimVerification(claim_id=1, verdict="maybe")
+
+
+def test_answerability_result_is_a_strict_bool_contract():
+    assert AnswerabilityResult(answerable=True).answerable is True
+    with pytest.raises(ValidationError):
+        AnswerabilityResult(answerable=True, reason="prose")
+    with pytest.raises(ValidationError):
+        AnswerabilityResult()

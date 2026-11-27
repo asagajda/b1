@@ -9,14 +9,25 @@ import logging
 import math
 import time
 
-from app.api.errors import EmbeddingOutputInvalidError, QuestionTooLongError
+from app.api.errors import (
+    EmbeddingOutputInvalidError,
+    EvidenceRejectedError,
+    QuestionTooLongError,
+)
 from app.models.schemas import (
     NOT_FOUND_ANSWER,
     AnswerResponse,
     SearchDebug,
 )
+from app.services.claim_verifier import (
+    ClaimSupportRejected,
+    build_verification_input,
+    ensure_supported,
+    validate_verification,
+)
 from app.services.evidence import assemble_answer
 from app.services.llm_service import SYSTEM_PROMPT, llm_service
+from app.services.reliability import Deadline
 
 logger = logging.getLogger(__name__)
 
@@ -246,6 +257,7 @@ def _build_debug(
     timings: dict[str, float],
     models: dict[str, str],
     fingerprint: str | None,
+    verification_calls: int = 0,
 ) -> SearchDebug:
     """Assemble diagnostics from actual operations only.
 
@@ -268,6 +280,7 @@ def _build_debug(
         omitted_chunk_ids=omitted_ids,
         reason=reason,
         timings_ms=timings,
+        verification_calls=verification_calls,
         models=models,
         index_fingerprint=fingerprint,
     )
@@ -289,6 +302,7 @@ def _not_found_response(
     timings: dict[str, float],
     models: dict[str, str],
     fingerprint: str | None,
+    verification_calls: int = 0,
 ) -> AnswerResponse:
     debug = None
     if include_debug:
@@ -307,6 +321,7 @@ def _not_found_response(
             timings=timings,
             models=models,
             fingerprint=fingerprint,
+            verification_calls=verification_calls,
         )
     return AnswerResponse(
         answer=NOT_FOUND_ANSWER,
@@ -314,6 +329,53 @@ def _not_found_response(
         citations=[],
         debug=debug,
     )
+
+
+def _verify_with_bounded_repair(
+    *,
+    llm,
+    question: str,
+    selected: list[dict],
+    draft,
+    doc_id: str,
+    deadline: Deadline,
+    repairs_used: int,
+    verification_calls: int,
+):
+    """Semantic verification with at most one bounded repair (shared budget).
+
+    Returns the supported draft. Raises EvidenceRejectedError when support
+    still fails after the repair budget — a technical grounding error, never
+    a silent found=false. Malformed verification fails closed inside
+    validate_verification (LLMOutputInvalidError); verifier unavailability
+    propagates as 503/504 from the reliability wrapper.
+    """
+    from app.config import settings
+
+    while True:
+        claims_input = build_verification_input(draft, selected, doc_id=doc_id)
+        verification = llm.verify_claims(question, claims_input, deadline=deadline)
+        verification_calls += 1
+        validate_verification(
+            verification,
+            expected_claim_ids={claim["claim_id"] for claim in claims_input},
+        )
+        try:
+            ensure_supported(verification)
+            return draft, repairs_used, verification_calls
+        except ClaimSupportRejected as rejection:
+            if repairs_used >= settings.grounding_max_repairs:
+                raise EvidenceRejectedError() from rejection
+            repairs_used += 1
+            logger.info(
+                "Claim verification rejected %d claim(s); one bounded repair",
+                len(rejection.unsupported),
+            )
+            draft = llm.repair_draft(
+                question, selected, rejection.feedback(), deadline=deadline
+            )
+            if not draft.found:
+                raise EvidenceRejectedError() from rejection
 
 
 def answer_question(
@@ -335,12 +397,15 @@ def answer_question(
     3. Rerank candidates (validated, deterministic order)
     4. Select whole chunks within the context budget
     5. Generate a structured draft with the LLM (one call)
-    6. Authorize evidence and assemble server-side citations
+    6. Verify claim support semantically (one bounded verification call, at
+       most one repair), after a bounded answerability check for refusals
+    7. Authorize evidence and assemble server-side citations
 
-    Genuine not-found outcomes (no candidates, valid model refusal) return
-    the fixed not-found answer; malformed model output, rejected evidence,
-    over-budget questions, and provider failures propagate as technical
-    errors — never found=false.
+    Genuine not-found outcomes (no candidates, verifier-confirmed model
+    refusal) return the fixed not-found answer; malformed model output,
+    rejected evidence, unsupported claims after the repair budget, over-budget
+    questions, and provider failures propagate as technical errors — never
+    found=false. One deadline bounds generation, verification, and repair.
     """
     store = store if store is not None else _default_store()
     sparse = sparse if sparse is not None else _default_sparse()
@@ -348,6 +413,9 @@ def answer_question(
     llm = llm if llm is not None else llm_service
     embedder = embedder if embedder is not None else embedding_service
 
+    from app.config import settings
+
+    qa_deadline = Deadline(settings.qa_deadline_seconds)
     timings: dict[str, float] = {}
     started = time.monotonic()
 
@@ -396,31 +464,70 @@ def answer_question(
     timings["select"] = _elapsed_ms(stage)
     context_ids = [chunk["chunk_index"] for chunk in selected]
 
-    # 5. Structured draft (one generation call)
+    # 5. Structured draft (one generation call, shared deadline)
     stage = time.monotonic()
-    draft = llm.generate_draft(question, selected)
+    draft = llm.generate_draft(question, selected, deadline=qa_deadline)
     timings["llm"] = _elapsed_ms(stage)
 
-    if not draft.found:
-        timings["total"] = _elapsed_ms(started)
-        return _not_found_response(
-            "model_unanswerable",
-            include_debug=include_debug,
-            store=store,
-            doc_id=doc_id,
-            run_id=run_id,
-            dense_query=dense_query,
-            sparse_query=sparse_query,
-            fused_candidates=len(candidates),
-            reranked_candidates=len(reranked),
-            context_ids=context_ids,
-            omitted_ids=omitted,
-            timings=timings,
-            models=models,
-            fingerprint=fingerprint,
-        )
+    repairs_used = 0
+    verification_calls = 0
 
-    # 6. Evidence authorization + server-side citation assembly
+    if not draft.found:
+        # Bounded answerability check: absence must be confirmed against the
+        # selected context; if the evidence does answer the question, the
+        # refusal becomes one bounded repair instead of a false absence.
+        stage = time.monotonic()
+        answerable = llm.check_answerability(question, selected, deadline=qa_deadline)
+        verification_calls += 1
+        timings["verify"] = _elapsed_ms(stage)
+        if not answerable:
+            timings["total"] = _elapsed_ms(started)
+            return _not_found_response(
+                "model_unanswerable",
+                include_debug=include_debug,
+                store=store,
+                doc_id=doc_id,
+                run_id=run_id,
+                dense_query=dense_query,
+                sparse_query=sparse_query,
+                fused_candidates=len(candidates),
+                reranked_candidates=len(reranked),
+                context_ids=context_ids,
+                omitted_ids=omitted,
+                timings=timings,
+                models=models,
+                fingerprint=fingerprint,
+                verification_calls=verification_calls,
+            )
+        repairs_used += 1
+        draft = llm.repair_draft(
+            question,
+            selected,
+            "фрагменты содержат ответ на вопрос; сформулируй утверждения",
+            deadline=qa_deadline,
+        )
+        if not draft.found:
+            raise EvidenceRejectedError(
+                "Model refused twice while the context was judged answerable"
+            )
+
+    # 6. Semantic claim verification (+ at most one repair, shared budget)
+    stage = time.monotonic()
+    draft, repairs_used, verification_calls = _verify_with_bounded_repair(
+        llm=llm,
+        question=question,
+        selected=selected,
+        draft=draft,
+        doc_id=doc_id,
+        deadline=qa_deadline,
+        repairs_used=repairs_used,
+        verification_calls=verification_calls,
+    )
+    timings["verify"] = round(
+        timings.get("verify", 0.0) + _elapsed_ms(stage), 3
+    )
+
+    # 7. Evidence authorization + server-side citation assembly
     stage = time.monotonic()
     answer, citations = assemble_answer(draft, selected, doc_id=doc_id)
     timings["assemble"] = _elapsed_ms(stage)
@@ -444,6 +551,7 @@ def answer_question(
             timings=timings,
             models=models,
             fingerprint=fingerprint,
+            verification_calls=verification_calls,
         )
 
     return AnswerResponse(

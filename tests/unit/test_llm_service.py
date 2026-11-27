@@ -219,15 +219,49 @@ class FakeReranker:
 
 
 class FakeLLM:
-    def __init__(self, draft=None, exc=None):
+    """Deterministic LLM double: drafts plus the verification boundary.
+
+    Defaults model a cooperative verifier (all claims supported, refusal
+    confirmed unanswerable) so pre-verification orchestration tests keep
+    their meaning; ``.calls`` records generation calls only.
+    """
+
+    def __init__(self, draft=None, exc=None, *, answerable=False, verification=None):
         self._draft = draft
         self._exc = exc
+        self._answerable = answerable
+        self._verification = verification
         self.calls = []
+        self.verify_calls = []
+        self.repair_calls = []
+        self.answerability_calls = []
 
-    def generate_draft(self, question, chunks):
+    def generate_draft(self, question, chunks, *, deadline=None):
         self.calls.append((question, list(chunks)))
         if self._exc is not None:
             raise self._exc
+        return self._draft
+
+    def verify_claims(self, question, claims, *, deadline=None):
+        self.verify_calls.append((question, claims))
+        if self._verification is not None:
+            return self._verification
+        from app.models.schemas import ClaimVerdict, ClaimVerification, VerificationResult
+
+        return VerificationResult(
+            claims=[
+                ClaimVerification(claim_id=c["claim_id"], verdict=ClaimVerdict.SUPPORTED)
+                for c in claims
+            ],
+            covers_all_claims=True,
+        )
+
+    def check_answerability(self, question, chunks, *, deadline=None):
+        self.answerability_calls.append(question)
+        return self._answerable
+
+    def repair_draft(self, question, chunks, feedback, *, deadline=None):
+        self.repair_calls.append(feedback)
         return self._draft
 
 
@@ -332,9 +366,11 @@ def test_valid_draft_returns_only_cited_chunks():
         "rerank",
         "select",
         "llm",
+        "verify",
         "assemble",
         "total",
     }
+    assert response.debug.verification_calls == 1
     assert all(ms >= 0 for ms in response.debug.timings_ms.values())
     # The model saw the full reranked context, in order.
     (_, seen_chunks), = llm.calls
@@ -490,7 +526,7 @@ def test_default_path_builds_provider_with_remaining_bounded_timeout(monkeypatch
     draft = AnswerDraft(found=False, claims=[])
     seen_timeouts = []
 
-    def spy_build(cfg, *, request_timeout=None):
+    def spy_build(cfg, *, request_timeout=None, max_tokens=None):
         seen_timeouts.append(request_timeout)
         return FakeStructuredChat(result=draft)
 

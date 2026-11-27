@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     qa_queue_timeout_seconds: float = Field(default=30, ge=0, alias="QA_QUEUE_TIMEOUT_SECONDS")
     qa_deadline_seconds: float = Field(default=120, gt=0, alias="QA_DEADLINE_SECONDS")
 
+    # Bounded semantic grounding: at most one repair attempt per answer, and
+    # a separate output-token budget for verification/answerability calls.
+    grounding_max_repairs: int = Field(default=1, ge=0, le=1, alias="GROUNDING_MAX_REPAIRS")
+    verification_max_tokens: int = Field(default=1024, gt=0, alias="VERIFICATION_MAX_TOKENS")
+
     # Retry policy for transient dependency failures (bounded exponential jitter)
     retry_max_attempts: int = Field(default=3, ge=1, le=5, alias="RETRY_MAX_ATTEMPTS")
     retry_base_delay_seconds: float = Field(default=0.5, gt=0, alias="RETRY_BASE_DELAY_SECONDS")

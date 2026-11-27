@@ -138,8 +138,29 @@ class _FakeLLM:
         self._draft = draft
         self.calls = []
 
-    def generate_draft(self, question, chunks):
+    def generate_draft(self, question, chunks, *, deadline=None):
         self.calls.append(list(chunks))
+        return self._draft
+
+    def verify_claims(self, question, claims, *, deadline=None):
+        from app.models.schemas import (
+            ClaimVerdict,
+            ClaimVerification,
+            VerificationResult,
+        )
+
+        return VerificationResult(
+            claims=[
+                ClaimVerification(claim_id=c["claim_id"], verdict=ClaimVerdict.SUPPORTED)
+                for c in claims
+            ],
+            covers_all_claims=True,
+        )
+
+    def check_answerability(self, question, chunks, *, deadline=None):
+        return False
+
+    def repair_draft(self, question, chunks, feedback, *, deadline=None):
         return self._draft
 
 
@@ -244,7 +265,7 @@ def test_debug_probes_use_identical_filters_and_report_actual_ids(
     assert debug.reranked_candidates == 2
     # Stage timings from a monotonic clock; every stage that ran.
     assert set(debug.timings_ms) == {
-        "embed", "search", "rerank", "select", "llm", "assemble", "total",
+        "embed", "search", "rerank", "select", "llm", "verify", "assemble", "total",
     }
     assert all(ms >= 0 for ms in debug.timings_ms.values())
     # Model identities and the stored index fingerprint.

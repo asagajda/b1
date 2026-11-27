@@ -1,6 +1,6 @@
 """Pydantic models for API request/response validation."""
 
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -87,6 +87,39 @@ class AnswerDraft(BaseModel):
         return self
 
 
+# === Claim verification (structured verifier output contract) ===
+
+
+class ClaimVerdict(StrEnum):
+    SUPPORTED = "supported"
+    UNSUPPORTED = "unsupported"
+    INSUFFICIENT = "insufficient_evidence"
+
+
+class ClaimVerification(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    claim_id: int = Field(ge=1)
+    verdict: ClaimVerdict
+
+
+class VerificationResult(BaseModel):
+    """One verdict per generated claim; no free-form explanations."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    claims: list[ClaimVerification] = Field(min_length=1)
+    covers_all_claims: bool
+
+
+class AnswerabilityResult(BaseModel):
+    """Bounded answerability check over the selected context."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answerable: bool
+
+
 # === Question / Answer (public contract) ===
 
 class Citation(BaseModel):
@@ -134,6 +167,7 @@ class SearchDebug(BaseModel):
         description="Not-found outcome: no_candidates | model_unanswerable",
     )
     timings_ms: dict[str, float] = Field(default_factory=dict, description="Per-stage wall time from a monotonic clock")
+    verification_calls: int = Field(default=0, ge=0, description="Bounded verifier/answerability calls made for this answer")
     models: dict[str, str] = Field(default_factory=dict, description="Model identities from settings (embedding/sparse/reranker/llm)")
     index_fingerprint: Optional[str] = Field(default=None, description="Index fingerprint copied from the stored chunk payloads")
 
@@ -165,4 +199,14 @@ class AnswerResponse(BaseModel):
             raise ValueError("found answer requires at least one citation")
         if not self.found and self.citations:
             raise ValueError("not-found answer cannot contain citations")
+        return self
+
+    @model_validator(mode="after")
+    def absence_answer_is_exact(self):
+        # Genuine absence is a fixed contract string; technical failures
+        # (verifier/provider/timeout) never reach this schema as found=false.
+        if not self.found and self.answer != NOT_FOUND_ANSWER:
+            raise ValueError("not-found answer must be the fixed absence constant")
+        if self.found and self.answer == NOT_FOUND_ANSWER:
+            raise ValueError("found answer must not reuse the absence constant")
         return self

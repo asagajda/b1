@@ -81,9 +81,13 @@ def _check_numeric_support(claim_text: str, cited_chunks: list[dict]) -> None:
         )
 
 
-def _resolve_cited_chunk(
+def resolve_cited_chunk(
     evidence_id: int, context: list[dict], doc_id: str
 ) -> dict:
+    """Authorize one cited evidence ID against the shown context.
+
+    Public: the claim verifier resolves cited evidence through the same
+    authority as citation assembly, so both reject identical drafts."""
     if not 1 <= evidence_id <= len(context):
         raise EvidenceRejectedError(
             f"Claim cites unknown evidence id {evidence_id}"
@@ -136,7 +140,7 @@ def assemble_answer(
 
     for claim in draft.claims:
         cited_chunks = [
-            _resolve_cited_chunk(evidence_id, context, doc_id)
+            resolve_cited_chunk(evidence_id, context, doc_id)
             for evidence_id in claim.evidence_ids
         ]
         _check_numeric_support(claim.text, cited_chunks)
