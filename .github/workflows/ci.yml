@@ -36,13 +36,27 @@ jobs:
           if [ -n "$scripts" ]; then
             for script in $scripts; do bash -n "$script"; done
           fi
-      - name: Frozen transitive lock is up to date
-        run: |
-          python -m pip install --disable-pip-version-check -r requirements.txt
-          python -m pip freeze --exclude-editable | grep -vE '^(pip|setuptools|wheel)==' > /tmp/lock.txt
-          diff -u requirements-lock.txt /tmp/lock.txt
       - run: cp .env.example .env
       - run: docker compose config --quiet
+
+  runtime-lock:
+    # Runtime lock verification must run in a clean environment: installing
+    # development dependencies first would contaminate `pip freeze` with
+    # mypy/pytest/ruff and make the diff meaningless.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Frozen transitive lock is up to date
+        run: |
+          python -m pip freeze --exclude-editable | \
+            grep -vE '^(pip|setuptools|wheel)==' > /tmp/runtime-lock.txt
+          diff -u requirements-lock.txt /tmp/runtime-lock.txt
 
   integration:
     # Required real-store tests: they FAIL (never skip) when services are
