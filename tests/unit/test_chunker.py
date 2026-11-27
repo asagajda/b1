@@ -154,3 +154,76 @@ def test_invariant_violation_raises(monkeypatch):
     text, pages = make_canonical(["real canonical text that does not match"])
     with pytest.raises(ValueError, match="slicing invariant"):
         chunk_canonical_text(text, pages, "d", "t")
+
+
+# ---------------------------------------------------------------------------
+# Conservative plain-text section recognition (H10)
+# ---------------------------------------------------------------------------
+
+
+def test_plain_numbered_contract_heading_becomes_section():
+    body = "Покупатель обязуется оплатить каждый счет в течение тридцати дней. " * 6
+    text, pages = make_canonical(
+        [f"4.2. Сроки оплаты\n\n{body}\n\n9.4. Неустойка\n\n{body}"]
+    )
+    chunks = chunk_canonical_text(text, pages, "d", "t", chunk_size=220, chunk_overlap=30)
+
+    assert chunks[0]["section"] == "4.2. Сроки оплаты"
+    late = [c for c in chunks if c["text"].startswith("9.4. Неустойка")]
+    assert late, "expected a chunk starting at the numbered heading"
+    assert all(c["section"] == "9.4. Неустойка" for c in late)
+
+
+def test_real_pdf_summary_heading_becomes_section():
+    # "Резюме" is a standalone short heading on page 8 of the included
+    # wb-rer-35-2016-ru.pdf, preceded by the page-number line; body text
+    # follows on the next line.
+    body = "Ожидаемое восстановление Российской экономики откладывается. " * 6
+    text, pages = make_canonical([f"8\nРезюме\n{body}"])
+    chunks = chunk_canonical_text(text, pages, "d", "t", chunk_size=200, chunk_overlap=30)
+
+    # The first chunk starts BEFORE the heading (page-number line), so per
+    # the existing at-or-before semantics it has no section yet; chunks
+    # starting at/after the heading carry it.
+    assert chunks[0]["section"] == ""
+    assert chunks[-1]["section"] == "Резюме"
+    assert any(c["section"] == "Резюме" for c in chunks[1:])
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "2015 год был сложным для российской экономики.",
+        "3,7% составило падение реального ВВП за год.",
+        "30 дней с даты поставки отводится на оплату.",
+        "В 2015 году началась сложная адаптация экономики.",
+    ],
+)
+def test_ordinary_numeric_sentence_is_not_a_heading(sentence):
+    body = "Обычный текст документа без заголовков. " * 6
+    text, pages = make_canonical([f"{sentence}\n{body}"])
+    chunks = chunk_canonical_text(text, pages, "d", "t", chunk_size=200, chunk_overlap=30)
+
+    assert all(c["section"] == "" for c in chunks)
+
+
+def test_repeated_watermark_line_is_not_a_heading():
+    body = "Основной текст страницы доклада. " * 6
+    watermark = "Public Disclosure Authorized"
+    text, pages = make_canonical(
+        [f"{watermark}\n{body}\n{watermark}\n{body}\n{watermark}\n{body}"]
+    )
+    chunks = chunk_canonical_text(text, pages, "d", "t", chunk_size=200, chunk_overlap=30)
+
+    assert all(c["section"] == "" for c in chunks)
+
+
+def test_section_recognition_never_changes_text_or_offsets():
+    body = "Текст с numbered heading и обычными предложениями. " * 8
+    text, pages = make_canonical([f"1. Предмет договора\n\n{body}"])
+    chunks = chunk_canonical_text(text, pages, "d", "t", chunk_size=200, chunk_overlap=30)
+
+    assert_slicing_invariant(text, chunks)
+    assert chunks[0]["section"] == "1. Предмет договора"
+    # The heading line itself remains part of the chunk text, unmodified.
+    assert chunks[0]["text"].startswith("1. Предмет договора")

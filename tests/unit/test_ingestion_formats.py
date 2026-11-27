@@ -534,3 +534,26 @@ def test_download_published_returns_server_path(tmp_path):
     store = _FakeJobStore(doc, {"status": "published"})
 
     assert store.resolve_source_download("d1") == str(normalized)
+
+
+def test_numbered_heading_survives_extraction_into_chunk_sections(tmp_path):
+    """Plain-PDF ingestion yields real section metadata end to end.
+
+    Latin script: base-14 PDF fonts cannot round-trip Cyrillic in generated
+    fixtures (same constraint as the eval contracts).
+    """
+    from app.services.chunker import chunk_canonical_text
+
+    body = "The Customer shall pay each invoice within 30 calendar days."
+    pdf = make_pdf(
+        tmp_path / "contract.pdf",
+        ["4.2. Payment terms", body],
+    )
+
+    doc = _extract(tmp_path, pdf)
+    chunks = chunk_canonical_text(doc.text, doc.pages, "d", "t")
+
+    assert chunks[0]["section"] == "4.2. Payment terms"
+    # Canonical text and offsets are exactly the extractor's, unmodified.
+    for chunk in chunks:
+        assert doc.text[chunk["char_start"] : chunk["char_end"]] == chunk["text"]
